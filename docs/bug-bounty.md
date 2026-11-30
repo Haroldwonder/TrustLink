@@ -118,15 +118,7 @@ Rewards may be adjusted based on:
 
 ### 1. Report Submission
 
-**Primary channel — GitHub Private Vulnerability Reporting:**  
-Submit reports through GitHub's private advisory channel at  
-https://github.com/TrustLink-Org/trustlink/security/advisories/new  
-(or use the **"Report a vulnerability"** button on the repository's **Security** tab).
-
-This is the only supported private reporting channel. Reports submitted here are visible only to repository maintainers and the reporter.
-
-> **Note:** The previously listed `security@trustlink.io` and `hello@trustlink.io` addresses are no longer in service and must not be used. If the private advisory channel is unavailable, follow the fallback instructions in [SECURITY.md](../SECURITY.md) — open a minimal issue titled `Security contact request` **without any vulnerability details** so a maintainer can enable private reporting and follow up directly.
-
+**GitHub Private Advisory:** [Submit a vulnerability report](https://github.com/Haroldwonder/TrustLink/security/advisories/new)  
 **Response Time:** 48 hours (Monday–Friday)
 
 **Include in your report:**
@@ -191,4 +183,103 @@ To remain eligible for rewards:
 - **Do not** share the vulnerability with third parties before disclosure
 - **Do not** access, mod
 
-/* … truncated 850 chars — edit only what you need near the top … */
+### What if I disagree with the severity assessment?
+
+We're open to discussion. If you believe your report was under-scored:
+
+1. **Respond to triage email** with your CVSS justification
+2. **Include additional evidence** or attack scenarios
+3. Our security lead will re-evaluate within 5 business days
+
+### Can I negotiate rewards?
+
+Reward amounts are based on severity and impact using the tiers above. We may increase rewards for:
+
+- Exceptional clarity and quality of report
+- High-impact proof of concept
+- Pre-launch vs. post-launch timing
+
+We do not negotiate downward.
+
+---
+
+## Trust Boundaries & High-Impact Areas
+
+Researchers are encouraged to focus on these trust boundaries for maximum impact:
+
+### Admin Boundary
+
+**Trust Assumption:** Admin is trusted and uses secure key management.
+
+**Attack Surface:**
+
+- Can the admin's authority be bypassed or impersonated?
+- Can administrative functions be called without proper auth?
+- Can the admin transfer their own privileges without authorization?
+
+### Issuer Boundary
+
+**Trust Assumption:** Registered issuers are vetted before registration.
+
+**Attack Surface:**
+
+- Can an unregistered issuer create attestations?
+- Can an issuer modify or revoke attestations they did not create?
+- Can an issuer revoke their own de-registration?
+
+### Multi-Sig Boundary
+
+**Trust Assumption:** M-of-N co-signers enforce consensus for high-value claims.
+
+**Attack Surface:**
+
+- Can a single issuer finalize a multi-sig proposal without threshold approval?
+- Can the threshold be modified after proposal creation?
+- Can signatures be forged or replayed?
+
+### Bridge Boundary
+
+**Trust Assumption:** Bridge contracts only relay valid cross-chain attestations.
+
+**Attack Surface:**
+
+- Can a bridge create attestations for unauthorized claim types?
+- Can a bridge forge `source_chain` or `source_tx` values?
+- Can the bridge be unregistered and re-registered to bypass safeguards?
+
+### Fee Boundary
+
+**Trust Assumption:** Fee collection does not introduce reentrancy or theft.
+
+**Attack Surface:**
+
+- Can fee transfers be exploited via reentrancy?
+- Can the fee collector be changed without admin authorization?
+- Can token balance checks be bypassed?
+
+---
+
+## Contact & Resources
+
+| Item                  | Contact                                                 |
+| --------------------- | ------------------------------------------------------- |
+| **Security Reports**  | [GitHub Private Advisory](https://github.com/Haroldwonder/TrustLink/security/advisories/new) |
+| **General Inquiries** | hello@trustlink.io                                      |
+| **GitHub Issues**     | https://github.com/Haroldwonder/TrustLink/issues            |
+| **Documentation**     | https://github.com/Haroldwonder/TrustLink/tree/main/docs    |
+| **Testnet Contract**  | CAK7PYYSWWQH6ML3ZPO4OB2EIONODOEESE3MIV3YGFDMHEU4EUOBUJQN |
+
+---
+
+## Acknowledgments
+
+We are grateful to the security researchers and community members who help us keep TrustLink secure. Researchers whose vulnerabilities are accepted will be publicly credited in our [Security Hall of Fame](#hall-of-fame) (unless they prefer anonymity).
+
+### Hall of Fame
+
+Coming soon after first accepted reports.
+
+---
+
+**Last Updated:** June 27, 2026  
+**Next Review:** December 27, 2026
