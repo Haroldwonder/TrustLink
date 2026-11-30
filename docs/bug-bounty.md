@@ -14,6 +14,18 @@ This document outlines the scope, severity tiers, and reward structure for Trust
 
 ---
 
+## Contact
+
+| Channel | Address | Status |
+| ------- | ------- | ------ |
+| **GitHub Private Vulnerability Reporting** | https://github.com/TrustLink-Org/trustlink/security/advisories/new | **Preferred — use this** |
+| Email | `security@trustlink.io` | **Not in service** — do not use |
+| Email | `hello@trustlink.io` | **Not in service** — do not use |
+
+GitHub Private Vulnerability Reporting is the only supported private reporting channel. The email mailboxes previously listed here are no longer in service and reject mail. If the private advisory channel is unavailable, follow the fallback instructions in [SECURITY.md](../SECURITY.md) — open a minimal issue titled `Security contact request` **without any vulnerability details** so a maintainer can enable private reporting and follow up directly.
+
+---
+
 ## Scope
 
 ### In Scope
@@ -170,99 +182,7 @@ To remain eligible for rewards:
 - **Do not** exploit vulnerabilities for personal gain or unauthorized access
 - **Do not** publicly disclose the vulnerability without prior agreement
 - **Do not** share the vulnerability with third parties before disclosure
-- **Do not** access, modify, or delete other users' data or funds
-- **Do not** conduct denial-of-service (DoS) attacks on production systems
-- **Do not** violate applicable laws or regulations
-
-Violations may disqualify you from future bounty eligibility and result in legal action.
-
-### No Guarantee
-
-TrustLink reserves the right to:
-
-- Decline or defer rewards for out-of-scope vulnerabilities
-- Reduce rewards for duplicate reports
-- Disqualify researchers who violate safe harbor conduct
-- Modify the program scope, tiers, or rewards with 30 days' notice
-
----
-
-## Previous Audits & Known Findings
-
-### Security Audit Status
-
-- **Pre-Mainnet Audit:** In Progress (scheduled completion by Q3 2026)
-- **Audit Firm:** OpenZeppelin (or equivalent tier)
-- **Audit Scope:** [AUDIT_SCOPE.md](./AUDIT_SCOPE.md)
-
-### Known Limitations
-
-Certain design constraints are **intentional** and are not eligible for bounty rewards:
-
-1. **Admin Key Compromise** — Admin is a single address (no multisig on-chain). Mitigation is operational (hardware wallet or multisig account).
-2. **Imported Attestations** — Admin can import fabricated attestations. Integrators distinguish via `imported` flag.
-3. **Bridge Contract Trust** — Registered bridges have broad authority. Vetting before registration is essential.
-4. **No Subject Consent** — Subjects cannot reject attestations about them. This is by design for permissionless flows.
-5. **Storage TTL Expiry** — Persistent storage has a 30-day TTL and can be evicted. Regular interaction required.
-
-See [docs/security.md — Known Limitations](./security.md#known-limitations) for full details.
-
-### Pre-Audit Findings
-
-Three findings were identified in early security review:
-
-| Finding     | Severity | Status      | Details                                               |
-| ----------- | -------- | ----------- | ----------------------------------------------------- |
-| FINDING-001 | MEDIUM   | ✅ Resolved | `initialize()` state read before auth                 |
-| FINDING-002 | HIGH     | ✅ Resolved | `revoke_attestation()` missing `require_issuer` check |
-| FINDING-003 | HIGH     | ✅ Resolved | `update_expiration()` missing `require_issuer` check  |
-
-See [docs/security-review.md](./security-review.md) for details.
-
----
-
-## Frequently Asked Questions
-
-### How are duplicates handled?
-
-If multiple researchers report the same vulnerability:
-
-- **First report:** Receives full reward amount
-- **Subsequent reports:** Receive 10–50% of reward, depending on uniqueness of attack vector or evidence
-
-We encourage coordinated disclosure if you're aware of prior reports.
-
-### Can I test on mainnet?
-
-**Testnet only.** Do not test vulnerabilities on mainnet without explicit permission. Testing should be limited to:
-
-- Public `query` functions
-- Deploying test transactions to testnet
-- Creating attestations with test data
-
-**Never:**
-
-- Transfer real funds without authorization
-- Modify or delete other users' attestations
-- Conduct operations intended to cause financial loss
-
-### What if I find a vulnerability after mainnet launch?
-
-Post-launch findings are still eligible for rewards. The reward may be adjusted based on:
-
-- Whether funds were at risk
-- Whether the vulnerability was exploited before being reported
-- The time to patch after reporting
-
-### Can I disclose before receiving payment?
-
-No. Disclosure must be coordinated and embargoed until:
-
-1. A fix is developed and tested
-2. A patch release is prepared
-3. Affected users have time to upgrade
-
-Early public disclosure may disqualify you from the bounty.
+- **Do not** access, mod
 
 ### What if I disagree with the severity assessment?
 
