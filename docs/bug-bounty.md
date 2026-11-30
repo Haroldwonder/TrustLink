@@ -118,7 +118,8 @@ Rewards may be adjusted based on:
 
 ### 1. Report Submission
 
-**GitHub Private Advisory:** [Submit a vulnerability report](https://github.com/Haroldwonder/TrustLink/security/advisories/new)  
+**GitHub Private Advisory (preferred):** [Submit here](https://github.com/Haroldwonder/TrustLink/security/advisories/new)  
+**Email (fallback):** security@trustlink.dev  
 **Response Time:** 48 hours (Monday–Friday)
 
 **Include in your report:**
@@ -263,7 +264,7 @@ Researchers are encouraged to focus on these trust boundaries for maximum impact
 
 | Item                  | Contact                                                 |
 | --------------------- | ------------------------------------------------------- |
-| **Security Reports**  | [GitHub Private Advisory](https://github.com/Haroldwonder/TrustLink/security/advisories/new) |
+| **Security Reports**  | [GitHub Private Advisory](https://github.com/Haroldwonder/TrustLink/security/advisories/new) or security@trustlink.dev |
 | **General Inquiries** | hello@trustlink.io                                      |
 | **GitHub Issues**     | https://github.com/Haroldwonder/TrustLink/issues            |
 | **Documentation**     | https://github.com/Haroldwonder/TrustLink/tree/main/docs    |

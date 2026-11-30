@@ -63,14 +63,16 @@ See [docs/security-review.md](./docs/security-review.md) for details and remedia
 
 ### Reporting Security Issues
 
-If you discover a security vulnerability, please use GitHub's [private vulnerability reporting](https://github.com/Haroldwonder/TrustLink/security/advisories/new) — click **"Report a vulnerability"** on the Security Advisories page. Include:
+Please use **[GitHub private vulnerability reporting](../../security/advisories/new)** (the "Report a vulnerability" button on the Security tab) to submit findings privately.
+
+If that button is unavailable, email **security@trustlink.dev** with:
 
 - Description of the vulnerability
 - Steps to reproduce
 - Potential impact
 - Suggested fix (if any)
 
-Do not open a public issue or disclose the vulnerability publicly until it has been addressed. See [SECURITY.md](./SECURITY.md) for the full policy.
+Do not open a public issue for security vulnerabilities. See [SECURITY.md](./SECURITY.md) for the full disclosure process and response timelines.
 
 ### Bug Bounty Program
 
