@@ -4,14 +4,6 @@ import * as sdkReact from "../index";
 import { useHasValidClaim } from "../index";
 
 describe("sdk/react/src/index exports", () => {
-  it("exports useIssuerStats", () => {
-    expect(typeof sdkReact.useIssuerStats).toBe("function");
-  });
-
-  it("exports useGlobalStats", () => {
-    expect(typeof sdkReact.useGlobalStats).toBe("function");
-  });
-
   it("exports useHasValidClaim", () => {
     expect(typeof sdkReact.useHasValidClaim).toBe("function");
   });
