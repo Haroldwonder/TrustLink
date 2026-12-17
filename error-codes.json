@@ -219,8 +219,8 @@
     },
     {
       "code": 44,
-      "name": "InvalidSourceReference",
-      "description": "Source reference string is missing or empty."
+      "name": "CouncilProposalExecuted",
+      "description": "Council proposal has already been executed."
     },
     {
       "code": 45,
@@ -241,6 +241,31 @@
       "code": 48,
       "name": "NotImplemented",
       "description": "Feature not yet implemented."
+    },
+    {
+      "code": 50,
+      "name": "ConflictError",
+      "description": "Operation conflicts with the current state of the contract."
+    },
+    {
+      "code": 52,
+      "name": "IssuerPendingRequestLimitExceeded",
+      "description": "Issuer has reached the maximum number of pending requests."
+    },
+    {
+      "code": 53,
+      "name": "SubjectIssuerPendingRequestLimitExceeded",
+      "description": "Subject has reached the maximum number of pending requests from this issuer."
+    },
+    {
+      "code": 54,
+      "name": "ClaimTypeDeprecated",
+      "description": "Claim type has been deprecated and can no longer be used."
+    },
+    {
+      "code": 55,
+      "name": "InvalidConfigValue",
+      "description": "Configuration value is invalid or out of range."
     }
   ]
 }

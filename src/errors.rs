@@ -114,8 +114,6 @@ pub enum Error {
     InvalidTemplateId = 48,
     /// Issue #1566: A resource with this identifier already exists (e.g., template already exists).
     ConflictError = 50,
-    /// Issue #1567: Attestation cannot be disputed (revoked, expired, etc.).
-    InvalidAttestation = 51,
     /// Claim type has been deprecated; new attestations cannot be issued for it.
     ClaimTypeDeprecated = 54,
     /// Issue #1519: An admin setter received an out-of-range value (e.g. zero

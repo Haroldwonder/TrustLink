@@ -95,6 +95,16 @@ pub enum ContractErrorCode {
     VersionMismatch = 47,
     /// Feature not yet implemented.
     NotImplemented = 48,
+    /// Operation conflicts with the current state of the contract.
+    ConflictError = 50,
+    /// Issuer has reached the maximum number of pending requests.
+    IssuerPendingRequestLimitExceeded = 52,
+    /// Subject-issuer pair has reached the maximum number of pending requests.
+    SubjectIssuerPendingRequestLimitExceeded = 53,
+    /// Claim type has been deprecated and can no longer be used.
+    ClaimTypeDeprecated = 54,
+    /// Configuration value is invalid.
+    InvalidConfigValue = 55,
     /// Unrecognised contract error code.
     Unknown = 99,
 }
@@ -150,6 +160,11 @@ impl From<u32> for ContractErrorCode {
             46 => Self::NotRegisteredClaimType,
             47 => Self::VersionMismatch,
             48 => Self::NotImplemented,
+            50 => Self::ConflictError,
+            52 => Self::IssuerPendingRequestLimitExceeded,
+            53 => Self::SubjectIssuerPendingRequestLimitExceeded,
+            54 => Self::ClaimTypeDeprecated,
+            55 => Self::InvalidConfigValue,
             _ => Self::Unknown,
         }
     }
@@ -212,6 +227,11 @@ impl ContractErrorCode {
             Self::NotRegisteredClaimType => "NotRegisteredClaimType",
             Self::VersionMismatch => "VersionMismatch",
             Self::NotImplemented => "NotImplemented",
+            Self::ConflictError => "ConflictError",
+            Self::IssuerPendingRequestLimitExceeded => "IssuerPendingRequestLimitExceeded",
+            Self::SubjectIssuerPendingRequestLimitExceeded => "SubjectIssuerPendingRequestLimitExceeded",
+            Self::ClaimTypeDeprecated => "ClaimTypeDeprecated",
+            Self::InvalidConfigValue => "InvalidConfigValue",
             Self::Unknown => "Unknown",
         }
     }

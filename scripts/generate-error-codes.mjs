@@ -9,6 +9,10 @@
  *   4. bindings/python/trustlink/generated_error_codes.py — consumed by Python SDK
  *   5. bindings/rust/src/generated/error_codes.rs — consumed by the Rust bindings
  *
+ * The root `error-codes.json` is the single canonical registry. There is no
+ * separate `sdk/error-codes.json`; anything that needs the registry must read
+ * the root file (or one of the generated tables above).
+ *
  * Usage:
  *   node scripts/generate-error-codes.mjs
  *
@@ -91,6 +95,16 @@ function parseEnumVariants(body) {
     if (line && !line.startsWith("//")) {
       pendingDoc = [];
     }
+  }
+
+  const seen = new Map();
+  for (const e of errors) {
+    if (seen.has(e.code)) {
+      throw new Error(
+        `Duplicate error code ${e.code} in src/errors.rs: ${seen.get(e.code)} and ${e.name}`
+      );
+    }
+    seen.set(e.code, e.name);
   }
 
   errors.sort((a, b) => a.code - b.code);

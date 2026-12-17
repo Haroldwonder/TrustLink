@@ -54,4 +54,9 @@ export const ERROR_CODES: Readonly<Record<number, string>> = {
   46: "NotRegisteredClaimType", // Claim type is not in the registry when registration is required.
   47: "VersionMismatch", // The caller's `expected_version` argument does not match the contract's currently deployed version, as returned by `get_version()`. Returned by state-changing entry points that opt into the version-guard pattern documented on [`crate::validation::Validation::require_version_match`].
   48: "NotImplemented", // Feature not yet implemented.
+  50: "ConflictError", // Operation conflicts with the current state of the contract.
+  52: "IssuerPendingRequestLimitExceeded", // Issuer has exceeded the maximum number of pending requests.
+  53: "SubjectIssuerPendingRequestLimitExceeded", // Subject-issuer pair has exceeded the maximum number of pending requests.
+  54: "ClaimTypeDeprecated", // Claim type has been deprecated and can no longer be used.
+  55: "InvalidConfigValue", // Configuration value is invalid or out of range.
 } as const;
