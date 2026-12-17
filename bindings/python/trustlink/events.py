@@ -88,10 +88,46 @@ class EventTopics:
     TL_START = "tl_start"
     EXP_HOOK = "exp_hook"
 
+    ADM_XCL = "adm_xcl"
+
+    BRG_REG = "brg_reg"
+
+    BRG_REM = "brg_rem"
+
+    BUNDLE = "bundle"
+
+    CFG_SET = "cfg_set"
+
+    CLM_CONS = "clm_cons"
+
+    DEL_UPD = "del_upd"
+
+    ISS_META = "iss_meta"
+
+    MX_SUBJ = "mx_subj"
+
+    REQ_EXP = "req_exp"
+
+    TMPL_UPD = "tmpl_upd"
+
+    WL_OFF = "wl_off"
+
     @classmethod
     def all_topics(cls) -> List[str]:
         """Returns list of all valid event topics."""
         return [
+            cls.WL_OFF,
+            cls.TMPL_UPD,
+            cls.REQ_EXP,
+            cls.MX_SUBJ,
+            cls.ISS_META,
+            cls.DEL_UPD,
+            cls.CLM_CONS,
+            cls.CFG_SET,
+            cls.BUNDLE,
+            cls.BRG_REM,
+            cls.BRG_REG,
+            cls.ADM_XCL,
             cls.CREATED,
             cls.IMPORTED,
             cls.BRIDGED,
