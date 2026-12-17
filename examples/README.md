@@ -228,3 +228,5 @@ See [CONTRIBUTING.md](../CONTRIBUTING.md) for full contribution guidelines.
 ## License
 
 All examples are part of the TrustLink project and are licensed under the same terms. See [LICENSE](../LICENSE) for details.
+
+- [Endorsements](endorsements/README.md) — compare endorsement counts and confidence scores.
