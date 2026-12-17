@@ -230,3 +230,5 @@ See [CONTRIBUTING.md](../CONTRIBUTING.md) for full contribution guidelines.
 All examples are part of the TrustLink project and are licensed under the same terms. See [LICENSE](../LICENSE) for details.
 
 - [Endorsements](endorsements/README.md) — compare endorsement counts and confidence scores.
+
+- [Attestation requests](attestation-requests/README.md) — request, fulfil, reject, and cancel.
