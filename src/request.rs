@@ -30,7 +30,7 @@ pub fn request_attestation(
     // RATE LIMIT: Check issuer's total pending request count
     // This prevents a spammer from filling the issuer's pending list
     if pending_count >= crate::types::MAX_PENDING_REQUESTS_PER_ISSUER {
-        return Err(Error::IssuerPendingRequestLimitExceeded);
+        return Err(Error::LimitExceeded);
     }
 
     // Check for duplicates and count pending requests for this specific (subject, issuer) pair
@@ -55,7 +55,7 @@ pub fn request_attestation(
     // RATE LIMIT: Check pending requests per (subject, issuer) pair
     // This prevents a single subject from spamming a specific issuer
     if subject_issuer_pending_count >= crate::types::MAX_PENDING_REQUESTS_PER_SUBJECT_ISSUER {
-        return Err(Error::SubjectIssuerPendingRequestLimitExceeded);
+        return Err(Error::LimitExceeded);
     }
 
     let request_id = AttestationRequest::generate_id(env, &subject, &issuer, &claim_type, current_time);
