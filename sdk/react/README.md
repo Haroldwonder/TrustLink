@@ -56,9 +56,9 @@ interface GlobalStats {
 
 ### `useIssuerStats(issuer: string, fetchStats: (issuer: string) => Promise<IssuerStats>)`
 
-Fetches statistics for the given issuer address. Re-fetches when `issuer` or the `fetchStats` reference changes.
+Fetches statistics for the given issuer address. Re-fetches when `issuer` changes. Fetcher identity changes do not trigger a request.
 
-Returns `{ data: IssuerStats | null, loading, error }`.
+Returns `{ data: IssuerStats | null, loading, error, refetch }`.
 
 `IssuerStats`:
 
