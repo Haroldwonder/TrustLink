@@ -1,5 +1,5 @@
 {
-  "generated": "2026-09-26T21:48:06.858Z",
+  "generated": "2026-09-27T00:00:00.000Z",
   "source": "src/errors.rs",
   "errors": [
     {
@@ -15,7 +15,7 @@
     {
       "code": 3,
       "name": "Unauthorized",
-      "description": "Caller lacks required permissions. Includes rejection when `issuer` equals `subject` in `create_attestation`."
+      "description": "Caller lacks required permissions. Includes rejection when `issuer` equals `subject` in `create_attestation`, when a delegate-to-self is attempted, and when an invalid admin transfer target is supplied."
     },
     {
       "code": 4,
@@ -25,7 +25,7 @@
     {
       "code": 5,
       "name": "DuplicateAttestation",
-      "description": null
+      "description": "Duplicate attestation. Also returned when a bridged source transaction has already been relayed, when a template with the same ID already exists, or when duplicate IDs appear in a batch input."
     },
     {
       "code": 6,
@@ -90,12 +90,12 @@
     {
       "code": 18,
       "name": "AlreadySigned",
-      "description": "The signer has already co-signed this proposal."
+      "description": "The signer has already co-signed this proposal. Also returned when an action has already been approved."
     },
     {
       "code": 19,
       "name": "ProposalFinalized",
-      "description": "The proposal has already been finalized."
+      "description": "The proposal has already been finalized. Also returned when a council proposal has already been executed."
     },
     {
       "code": 20,
@@ -145,7 +145,7 @@
     {
       "code": 29,
       "name": "LimitExceeded",
-      "description": "Storage limit exceeded for issuer or subject."
+      "description": "Storage limit exceeded for issuer or subject. Also returned when issuer or subject-issuer pending request counts exceed their configured limits."
     },
     {
       "code": 30,
@@ -159,43 +159,43 @@
     },
     {
       "code": 32,
+      "name": "InvalidAttestation",
+      "description": "Attestation is in an invalid state (revoked, deleted, or otherwise cannot be transferred/disputed)."
+    },
+    {
+      "code": 33,
+      "name": "NotDisputed",
+      "description": "Attestation is not disputed."
+    },
+    {
+      "code": 34,
       "name": "InvalidMetadata",
       "description": "Metadata does not match required format or constraints."
     },
     {
-      "code": 33,
+      "code": 35,
       "name": "ConstraintViolation",
       "description": "Constraint violation for claim type."
     },
     {
-      "code": 34,
+      "code": 36,
+      "name": "InvalidSourceReference",
+      "description": "Source reference string is missing or empty."
+    },
+    {
+      "code": 37,
       "name": "RequestAlreadyProcessed",
       "description": "Request has already been processed."
     },
     {
-      "code": 35,
+      "code": 38,
       "name": "RequestExpired",
       "description": "Request has expired."
     },
     {
-      "code": 36,
+      "code": 39,
       "name": "DuplicateRequest",
       "description": "Duplicate request."
-    },
-    {
-      "code": 37,
-      "name": "CouncilProposalExecuted",
-      "description": "Council proposal has already been executed."
-    },
-    {
-      "code": 38,
-      "name": "TimelockNotReady",
-      "description": "Timelock period has not elapsed yet."
-    },
-    {
-      "code": 39,
-      "name": "NotDisputed",
-      "description": "Attestation is not disputed."
     },
     {
       "code": 40,
@@ -224,18 +224,23 @@
     },
     {
       "code": 45,
+      "name": "TimelockNotReady",
+      "description": "Timelock period has not elapsed yet."
+    },
+    {
+      "code": 46,
       "name": "InvalidChunkSize",
       "description": "`chunk_size` passed to `set_chunk_size` is 0 or otherwise out of range."
     },
     {
-      "code": 46,
+      "code": 47,
       "name": "NotRegisteredClaimType",
       "description": "Claim type is not in the registry when registration is required."
     },
     {
-      "code": 47,
-      "name": "VersionMismatch",
-      "description": "The caller's `expected_version` argument does not match the contract's currently deployed version, as returned by `get_version()`. Returned by state-changing entry points that opt into the version-guard pattern documented on [`crate::validation::Validation::require_version_match`]."
+      "code": 48,
+      "name": "InvalidTemplateId",
+      "description": "Issue #1579: Template ID is empty, too long, or contains disallowed characters."
     },
     {
       "code": 48,

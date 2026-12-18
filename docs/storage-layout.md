@@ -41,7 +41,7 @@ storage key on-chain.
 
 ## Storage key reference
 
-> **Coverage:** all 47 `StorageKey` variants defined in `src/storage.rs` plus
+> **Coverage:** all 49 `StorageKey` variants defined in `src/storage.rs` plus
 > the `ClaimTypeIssuanceKey` composite key. Entries are grouped by storage tier
 > and then by functional area.
 
@@ -1027,12 +1027,12 @@ Vec<String>
 
 ---
 
-#### 42. `AttestationRequest(String)`
+#### 42. `Request(RequestKey::Attestation(String))`
 
 | Property      | Value                                         |
 |---------------|-----------------------------------------------|
 | Tier          | Persistent                                    |
-| TTL           | Per-key, refreshed on `set_attestation_request` |
+| TTL           | Per-key, refreshed on `set_attestation_request` / `set_request` |
 | Value type    | `AttestationRequest`                          |
 | Key param     | Request ID string                             |
 | Written by    | `set_attestation_request`, `set_request`      |
@@ -1041,6 +1041,12 @@ Vec<String>
 A pending request submitted by a subject asking an issuer to issue a specific
 attestation. Expires at `expires_at`; stale entries are cleaned up by
 `cleanup_expired_requests`.
+
+> **Migration note (v0.x → v1.x):** This key was previously stored under the
+> top-level `StorageKey::AttestationRequest(id)` variant. It was regrouped
+> under `StorageKey::Request(RequestKey::Attestation(id))` to stay within
+> Soroban's 50-variant `#[contracttype]` limit (#1850). Any live on-chain
+> state written before this change must be migrated at upgrade time.
 
 **Rust type:**
 ```rust
@@ -1056,7 +1062,7 @@ pub struct AttestationRequest {
 
 ---
 
-#### 43. `IssuerPendingRequests(Address)`
+#### 43. `Request(RequestKey::IssuerPending(Address))`
 
 | Property      | Value                                         |
 |---------------|-----------------------------------------------|
@@ -1064,10 +1070,14 @@ pub struct AttestationRequest {
 | TTL           | Per-key, refreshed on add/remove operations   |
 | Value type    | `Vec<String>`                                 |
 | Key param     | Issuer `Address`                              |
-| Written by    | `add_issuer_pending_request`, `remove_issuer_pending_request`, `cleanup_expired_requests` |
+| Written by    | `add_issuer_pending_request`, `add_pending_request`, `remove_issuer_pending_request`, `remove_pending_request`, `cleanup_expired_requests` |
 | Read by       | `get_issuer_pending_requests`, `get_pending_request_ids` |
 
 Ordered list of open request IDs pending action by this issuer.
+
+> **Migration note:** Previously `StorageKey::IssuerPendingRequests(Address)`.
+> Regrouped under `StorageKey::Request(RequestKey::IssuerPending(Address))`
+> (#1850).
 
 **Rust type:**
 ```rust
@@ -1341,17 +1351,19 @@ pub struct BridgedSourceKey {
 | 39 | `MultiSigProposal(String)` | Persistent | `MultiSigProposal` | proposal ID |
 | 40 | `CouncilProposal(u32)` | Persistent | `CouncilProposal` | proposal ID |
 | 41 | `ProposalIndex(Address)` | Persistent | `Vec<String>` | subject |
-| 42 | `AttestationRequest(String)` | Persistent | `AttestationRequest` | request ID |
-| 43 | `IssuerPendingRequests(Address)` | Persistent | `Vec<String>` | issuer |
-| 44 | `AttestationBundle(String)` | Persistent | `AttestationBundle` | bundle ID |
-| 45 | `IssuerBundles(Address)` | Persistent | `Vec<String>` | issuer |
-| 46 | `SubjectBundles(Address)` | Persistent | `Vec<String>` | subject |
-| 47 | `AttestationTemplate(Address, String)` | Persistent | `AttestationTemplate` | issuer, template ID |
-| 48 | `AttestationTemplateList(Address)` | Persistent | `Vec<String>` | issuer |
-| 49 | `Delegation(Address, Address, String)` | Persistent | `Delegation` | delegator, delegate, claim type |
-| 50 | `DelegatorIndex(Address)` | Persistent | `Vec<(Address, String)>` | delegator |
-| 51 | `Dispute(String)` | Persistent | `DisputeRecord` | attestation ID |
-| — | `BridgedSourceKey { source_chain, source_tx }` (composite key, #52) | Persistent | `String` | source chain, source tx |
+| 42 | `Request(RequestKey::Attestation(String))` | Persistent | `AttestationRequest` | request ID |
+| 43 | `Request(RequestKey::IssuerPending(Address))` | Persistent | `Vec<String>` | issuer |
+| 44 | `Request(RequestKey::SubjectPending(Address))` | Persistent | `Vec<String>` | subject |
+| 45 | `Request(RequestKey::Nonce(Address))` | Persistent | `u64` | subject |
+| 46 | `AttestationBundle(String)` | Persistent | `AttestationBundle` | bundle ID |
+| 47 | `IssuerBundles(Address)` | Persistent | `Vec<String>` | issuer |
+| 48 | `SubjectBundles(Address)` | Persistent | `Vec<String>` | subject |
+| 49 | `AttestationTemplate(Address, String)` | Persistent | `AttestationTemplate` | issuer, template ID |
+| 50 | `AttestationTemplateList(Address)` | Persistent | `Vec<String>` | issuer |
+| 51 | `Delegation(Address, Address, String)` | Persistent | `Delegation` | delegator, delegate, claim type |
+| 52 | `DelegatorIndex(Address)` | Persistent | `Vec<(Address, String)>` | delegator |
+| 53 | `Dispute(String)` | Persistent | `DisputeRecord` | attestation ID |
+| — | `BridgedSourceKey { source_chain, source_tx }` (composite key, #54) | Persistent | `String` | source chain, source tx |
 
 ---
 

@@ -15,16 +15,25 @@ use crate::storage::Storage;
 use crate::types::{AttestationTemplate, Error};
 use crate::validation::Validation;
 
-/// Create or overwrite a named attestation template for the calling issuer.
+/// Create a named attestation template for the calling issuer.
 ///
 /// Templates capture default values for `claim_type`, optional expiration
 /// window, and optional metadata.  They can be instantiated later via
 /// [`create_attestation_from_template`].
 ///
+/// Issue #1579: Enhanced validation to:
+/// - Validate template_id (charset/length)
+/// - Validate default_expiration_days (1..=MAX_TEMPLATE_EXPIRATION_DAYS)
+/// - Reject silent overwrites (check for existing template)
+/// - Prevent creation while paused
+///
 /// # Errors
 /// - [`Error::Unauthorized`] — `issuer` is not a registered issuer.
 /// - [`Error::InvalidClaimType`] — `claim_type` is empty or invalid.
 /// - [`Error::MetadataTooLong`] — `metadata_template` exceeds 256 bytes.
+/// - [`Error::InvalidTemplateId`] — `template_id` is empty, too long, or contains invalid characters.
+/// - [`Error::InvalidExpiration`] — `default_expiration_days` is 0 or exceeds MAX_TEMPLATE_EXPIRATION_DAYS.
+/// - [`Error::ConflictError`] — `template_id` already exists (silent overwrite prevention).
 pub fn create_template(
     env: &Env,
     issuer: Address,
@@ -33,12 +42,71 @@ pub fn create_template(
 ) -> Result<(), Error> {
     issuer.require_auth();
     Validation::require_issuer(env, &issuer)?;
+    Validation::require_not_paused(env)?;
     Validation::validate_claim_type(&template.claim_type)?;
     Validation::validate_metadata(env, &template.metadata_template)?;
+
+    // Issue #1579: Validate template_id
+    Validation::validate_template_id(&template_id)?;
+
+    // Issue #1579: Validate default_expiration_days
+    if let Some(days) = template.default_expiration_days {
+        if days < crate::constants::MIN_TEMPLATE_EXPIRATION_DAYS
+            || days > crate::constants::MAX_TEMPLATE_EXPIRATION_DAYS
+        {
+            return Err(Error::InvalidExpiration);
+        }
+    }
+
+    // Issue #1579: Prevent silent overwrites
+    if Storage::get_template(env, &issuer, &template_id).is_some() {
+        return Err(Error::ConflictError);
+    }
 
     Storage::set_template(env, &issuer, &template_id, &template);
     Storage::add_to_template_registry(env, &issuer, &template_id);
     Events::template_created(env, &issuer, &template_id);
+    Ok(())
+}
+
+/// Update an existing attestation template for the calling issuer.
+///
+/// Issue #1579: Explicit update function (separate from create) to prevent confusion.
+///
+/// # Errors
+/// - [`Error::Unauthorized`] — `issuer` is not a registered issuer.
+/// - [`Error::NotFound`] — `template_id` does not exist for this issuer.
+/// - [`Error::InvalidClaimType`] — `claim_type` is empty or invalid.
+/// - [`Error::MetadataTooLong`] — `metadata_template` exceeds 256 bytes.
+/// - [`Error::InvalidExpiration`] — `default_expiration_days` is 0 or exceeds MAX_TEMPLATE_EXPIRATION_DAYS.
+pub fn update_template(
+    env: &Env,
+    issuer: Address,
+    template_id: String,
+    template: AttestationTemplate,
+) -> Result<(), Error> {
+    issuer.require_auth();
+    Validation::require_issuer(env, &issuer)?;
+    Validation::require_not_paused(env)?;
+    Validation::validate_claim_type(&template.claim_type)?;
+    Validation::validate_metadata(env, &template.metadata_template)?;
+
+    // Issue #1579: Validate default_expiration_days
+    if let Some(days) = template.default_expiration_days {
+        if days < crate::constants::MIN_TEMPLATE_EXPIRATION_DAYS
+            || days > crate::constants::MAX_TEMPLATE_EXPIRATION_DAYS
+        {
+            return Err(Error::InvalidExpiration);
+        }
+    }
+
+    // Verify template exists
+    if Storage::get_template(env, &issuer, &template_id).is_none() {
+        return Err(Error::NotFound);
+    }
+
+    Storage::set_template(env, &issuer, &template_id, &template);
+    Events::template_updated(env, &issuer, &template_id);
     Ok(())
 }
 
@@ -64,6 +132,7 @@ pub fn create_attestation_from_template(
 ) -> Result<String, Error> {
     issuer.require_auth();
     Validation::require_issuer(env, &issuer)?;
+    Validation::require_not_paused(env)?;
 
     let template =
         Storage::get_template(env, &issuer, &template_id).ok_or(Error::NotFound)?;

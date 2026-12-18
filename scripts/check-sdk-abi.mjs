@@ -462,7 +462,7 @@ Exit codes:
   }
 
   const wasmPath = values.wasm;
-  const sdkDir = values.sdkDir;
+  const sdkDir = values["sdk-dir"];
   const allowlist = loadAllowlist(values.allowlist);
 
   console.log(`Checking SDK-ABI consistency...`);

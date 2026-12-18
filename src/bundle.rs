@@ -83,7 +83,7 @@ pub fn create_attestation_bundle(
         let claim_type = claim_types.get_unchecked(i);
         for j in (i + 1)..claim_types.len() {
             if claim_types.get_unchecked(j) == claim_type {
-                return Err(Error::DuplicateInput);
+                return Err(Error::DuplicateAttestation);
             }
         }
     }

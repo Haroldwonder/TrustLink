@@ -66,20 +66,16 @@ pub enum StorageKey {
     // Multi-sig proposals
     MultiSigProposal(String),
     ProposalIndex(Address),
-    MultisigTtl,
     
     // Council governance
     CouncilProposal(u32),
     ProposalCounter,
     
-    // Attestation requests
-    AttestationRequest(String),
-    IssuerPendingRequests(Address),
-    SubjectPendingRequests(Address),
-    RequestNonce(Address),
+    // Attestation requests (grouped under RequestKey to stay within the
+    // `#[contracttype]` enum's 50-variant limit).
+    Request(RequestKey),
     
     // Bundles
-    Bundle(String),
     AttestationBundle(String),
     IssuerBundles(Address),
     SubjectBundles(Address),
@@ -108,6 +104,30 @@ pub enum StorageKey {
     // Endorsements and indexes
     Endorsements(String),
     EndorserIndex(Address),
+}
+
+/// Sub-key enum for attestation-request storage. Grouped under
+/// `StorageKey::Request(RequestKey)` so the four request-related keys count
+/// as a single `StorageKey` variant, keeping the enum within Soroban's
+/// 50-variant `#[contracttype]` limit.
+///
+/// **Migration note:** existing on-chain keys written before this grouping
+/// used the top-level variants `StorageKey::AttestationRequest`,
+/// `StorageKey::IssuerPendingRequests`, `StorageKey::SubjectPendingRequests`,
+/// and `StorageKey::RequestNonce`. Any live contract state stored under those
+/// old keys will not be reachable via the new `StorageKey::Request(…)` path
+/// and must be migrated at upgrade time if continuity is required.
+#[contracttype]
+#[derive(Clone)]
+pub enum RequestKey {
+    /// Primary request record. Key param: request ID string.
+    Attestation(String),
+    /// Ordered list of open request IDs for an issuer. Key param: issuer `Address`.
+    IssuerPending(Address),
+    /// Ordered list of open request IDs for a subject. Key param: subject `Address`.
+    SubjectPending(Address),
+    /// Per-subject nonce counter for unique request IDs. Key param: subject `Address`.
+    Nonce(Address),
 }
 
 /// Composite key mapping a bridge source transaction to the attestation it
@@ -849,12 +869,12 @@ impl Storage {
     pub fn get_attestation_request(env: &Env, request_id: &String) -> Result<AttestationRequest, Error> {
         env.storage()
             .persistent()
-            .get(&StorageKey::AttestationRequest(request_id.clone()))
+            .get(&StorageKey::Request(RequestKey::Attestation(request_id.clone())))
             .ok_or(Error::NotFound)
     }
 
     pub fn set_attestation_request(env: &Env, request: &AttestationRequest) {
-        let key = StorageKey::AttestationRequest(request.id.clone());
+        let key = StorageKey::Request(RequestKey::Attestation(request.id.clone()));
         let ttl = get_ttl_lifetime(env);
         env.storage().persistent().set(&key, request);
         env.storage().persistent().extend_ttl(&key, ttl, ttl);
@@ -863,12 +883,12 @@ impl Storage {
     pub fn get_issuer_pending_requests(env: &Env, issuer: &Address) -> Vec<String> {
         env.storage()
             .persistent()
-            .get(&StorageKey::IssuerPendingRequests(issuer.clone()))
+            .get(&StorageKey::Request(RequestKey::IssuerPending(issuer.clone())))
             .unwrap_or(Vec::new(env))
     }
 
     pub fn add_issuer_pending_request(env: &Env, issuer: &Address, request_id: &String) {
-        let key = StorageKey::IssuerPendingRequests(issuer.clone());
+        let key = StorageKey::Request(RequestKey::IssuerPending(issuer.clone()));
         let ttl = get_ttl_lifetime(env);
         let mut list = Self::get_issuer_pending_requests(env, issuer);
         list.push_back(request_id.clone());
@@ -877,7 +897,7 @@ impl Storage {
     }
 
     pub fn remove_issuer_pending_request(env: &Env, issuer: &Address, request_id: &String) {
-        let key = StorageKey::IssuerPendingRequests(issuer.clone());
+        let key = StorageKey::Request(RequestKey::IssuerPending(issuer.clone()));
         let ttl = get_ttl_lifetime(env);
         let existing = Self::get_issuer_pending_requests(env, issuer);
         let mut updated = Vec::new(env);
@@ -936,12 +956,12 @@ impl Storage {
     pub fn get_request(env: &Env, request_id: &String) -> Result<crate::types::AttestationRequest, crate::types::Error> {
         env.storage()
             .persistent()
-            .get(&StorageKey::AttestationRequest(request_id.clone()))
+            .get(&StorageKey::Request(RequestKey::Attestation(request_id.clone())))
             .ok_or(crate::types::Error::NotFound)
     }
 
     pub fn set_request(env: &Env, request: &crate::types::AttestationRequest) {
-        let key = StorageKey::AttestationRequest(request.id.clone());
+        let key = StorageKey::Request(RequestKey::Attestation(request.id.clone()));
         let ttl = get_ttl_lifetime(env);
         env.storage().persistent().set(&key, request);
         env.storage().persistent().extend_ttl(&key, ttl, ttl);
@@ -950,12 +970,12 @@ impl Storage {
     pub fn get_pending_request_ids(env: &Env, issuer: &Address) -> Vec<String> {
         env.storage()
             .persistent()
-            .get(&StorageKey::IssuerPendingRequests(issuer.clone()))
+            .get(&StorageKey::Request(RequestKey::IssuerPending(issuer.clone())))
             .unwrap_or(Vec::new(env))
     }
 
     pub fn add_pending_request(env: &Env, issuer: &Address, request_id: &String) {
-        let key = StorageKey::IssuerPendingRequests(issuer.clone());
+        let key = StorageKey::Request(RequestKey::IssuerPending(issuer.clone()));
         let ttl = get_ttl_lifetime(env);
         let mut list = Self::get_pending_request_ids(env, issuer);
         list.push_back(request_id.clone());
@@ -964,7 +984,7 @@ impl Storage {
     }
 
     pub fn remove_pending_request(env: &Env, issuer: &Address, request_id: &String) {
-        let key = StorageKey::IssuerPendingRequests(issuer.clone());
+        let key = StorageKey::Request(RequestKey::IssuerPending(issuer.clone()));
         let ttl = get_ttl_lifetime(env);
         let existing = Self::get_pending_request_ids(env, issuer);
         let mut updated = Vec::new(env);
@@ -981,12 +1001,12 @@ impl Storage {
     pub fn get_subject_request_ids(env: &Env, subject: &Address) -> Vec<String> {
         env.storage()
             .persistent()
-            .get(&StorageKey::SubjectPendingRequests(subject.clone()))
+            .get(&StorageKey::Request(RequestKey::SubjectPending(subject.clone())))
             .unwrap_or(Vec::new(env))
     }
 
     pub fn add_subject_request(env: &Env, subject: &Address, request_id: &String) {
-        let key = StorageKey::SubjectPendingRequests(subject.clone());
+        let key = StorageKey::Request(RequestKey::SubjectPending(subject.clone()));
         let ttl = get_ttl_lifetime(env);
         let mut list = Self::get_subject_request_ids(env, subject);
         list.push_back(request_id.clone());
@@ -998,12 +1018,12 @@ impl Storage {
     pub fn get_request_nonce(env: &Env, subject: &Address) -> u64 {
         env.storage()
             .persistent()
-            .get(&StorageKey::RequestNonce(subject.clone()))
+            .get(&StorageKey::Request(RequestKey::Nonce(subject.clone())))
             .unwrap_or(0u64)
     }
 
     pub fn get_and_increment_request_nonce(env: &Env, subject: &Address) -> u64 {
-        let key = StorageKey::RequestNonce(subject.clone());
+        let key = StorageKey::Request(RequestKey::Nonce(subject.clone()));
         let ttl = get_ttl_lifetime(env);
         let current: u64 = env.storage().persistent().get(&key).unwrap_or(0u64);
         env.storage().persistent().set(&key, &(current + 1));
@@ -1015,12 +1035,12 @@ impl Storage {
     pub fn get_subject_request_ids(env: &Env, subject: &Address) -> Vec<String> {
         env.storage()
             .persistent()
-            .get(&StorageKey::SubjectPendingRequests(subject.clone()))
+            .get(&StorageKey::Request(RequestKey::SubjectPending(subject.clone())))
             .unwrap_or(Vec::new(env))
     }
 
     pub fn add_subject_request(env: &Env, subject: &Address, request_id: &String) {
-        let key = StorageKey::SubjectPendingRequests(subject.clone());
+        let key = StorageKey::Request(RequestKey::SubjectPending(subject.clone()));
         let ttl = get_ttl_lifetime(env);
         let mut list = Self::get_subject_request_ids(env, subject);
         list.push_back(request_id.clone());
@@ -1032,12 +1052,12 @@ impl Storage {
     pub fn get_request_nonce(env: &Env, subject: &Address) -> u64 {
         env.storage()
             .persistent()
-            .get(&StorageKey::RequestNonce(subject.clone()))
+            .get(&StorageKey::Request(RequestKey::Nonce(subject.clone())))
             .unwrap_or(0u64)
     }
 
     pub fn get_and_increment_request_nonce(env: &Env, subject: &Address) -> u64 {
-        let key = StorageKey::RequestNonce(subject.clone());
+        let key = StorageKey::Request(RequestKey::Nonce(subject.clone()));
         let ttl = get_ttl_lifetime(env);
         let current: u64 = env.storage().persistent().get(&key).unwrap_or(0u64);
         env.storage().persistent().set(&key, &(current + 1));
@@ -1046,7 +1066,7 @@ impl Storage {
     }
 
     pub fn cleanup_expired_requests(env: &Env, issuer: &Address) {
-        let key = StorageKey::IssuerPendingRequests(issuer.clone());
+        let key = StorageKey::Request(RequestKey::IssuerPending(issuer.clone()));
         let ttl = get_ttl_lifetime(env);
         let current_time = env.ledger().timestamp();
         let existing = Self::get_pending_request_ids(env, issuer);
@@ -1059,7 +1079,7 @@ impl Storage {
                     // Persist the Expired status so that get_request returns
                     // RequestStatus::Expired rather than the stale Pending value.
                     req.status = crate::types::RequestStatus::Expired;
-                    let req_key = StorageKey::AttestationRequest(req.id.clone());
+                    let req_key = StorageKey::Request(RequestKey::Attestation(req.id.clone()));
                     env.storage().persistent().set(&req_key, &req);
                     env.storage().persistent().extend_ttl(&req_key, ttl, ttl);
                     crate::events::Events::request_expired(

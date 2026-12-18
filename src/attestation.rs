@@ -534,7 +534,7 @@ pub fn bridge_attestation(
 
     // A source transaction can be bridged once, however many ledgers later it is relayed (#1510).
     if Storage::is_source_bridged(env, &source_chain, &source_tx) {
-        return Err(Error::SourceAlreadyBridged);
+        return Err(Error::DuplicateAttestation);
     }
 
     // Check limits before creating attestation
@@ -806,7 +806,7 @@ pub fn renew_attestation(
         return Err(Error::Unauthorized);
     }
     if attestation.deleted {
-        return Err(Error::InvalidStatus);
+        return Err(Error::InvalidAttestation);
     }
     if attestation.revoked {
         return Err(Error::AlreadyRevoked);
@@ -930,7 +930,7 @@ pub fn update_expiration(
         return Err(Error::Unauthorized);
     }
     if attestation.deleted {
-        return Err(Error::InvalidStatus);
+        return Err(Error::InvalidAttestation);
     }
     if attestation.revoked {
         return Err(Error::AlreadyRevoked);
@@ -985,7 +985,7 @@ pub fn transfer_attestation(
 
     // Reject revoked or deleted attestations
     if attestation.revoked || attestation.deleted {
-        return Err(Error::InvalidStatus);
+        return Err(Error::InvalidAttestation);
     }
 
     // Reject self-attestation (new_issuer == subject)
@@ -1140,10 +1140,10 @@ pub fn endorse_attestation(env: &Env, endorser: Address, attestation_id: String)
     // Reject expired, pending (valid_from in the future), or GDPR-deleted attestations
     let now = env.ledger().timestamp();
     if attestation.get_status(now) != AttestationStatus::Valid {
-        return Err(Error::AttestationNotValid);
+        return Err(Error::InvalidAttestation);
     }
     if attestation.deleted {
-        return Err(Error::AttestationNotValid);
+        return Err(Error::InvalidAttestation);
     }
 
     let existing = Storage::get_endorsements(env, &attestation_id);

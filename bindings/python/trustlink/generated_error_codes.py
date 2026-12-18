@@ -39,14 +39,14 @@ CONTRACT_ERRORS: Dict[int, str] = {
     29: "LimitExceeded",  # Storage limit exceeded for issuer or subject.
     30: "ProposalCancelled",  # The proposal has been cancelled by the proposer.
     31: "AlreadyDisputed",  # Dispute has already been raised for this attestation.
-    32: "InvalidMetadata",  # Metadata does not match required format or constraints.
-    33: "ConstraintViolation",  # Constraint violation for claim type.
-    34: "RequestAlreadyProcessed",  # Request has already been processed.
-    35: "RequestExpired",  # Request has expired.
-    36: "DuplicateRequest",  # Duplicate request.
-    37: "CouncilProposalExecuted",  # Council proposal has already been executed.
-    38: "TimelockNotReady",  # Timelock period has not elapsed yet.
-    39: "NotDisputed",  # Attestation is not disputed.
+    32: "InvalidAttestation",  # Attestation is in an invalid state (revoked, deleted, or otherwise cannot be transferred/disputed).
+    33: "NotDisputed",  # Attestation is not disputed.
+    34: "InvalidMetadata",  # Metadata does not match required format or constraints.
+    35: "ConstraintViolation",  # Constraint violation for claim type.
+    36: "InvalidSourceReference",  # Source reference string is missing or empty.
+    37: "RequestAlreadyProcessed",  # Request has already been processed.
+    38: "RequestExpired",  # Request has expired.
+    39: "DuplicateRequest",  # Duplicate request.
     40: "LastAdminCannotBeRemoved",  # Cannot remove the last admin.
     41: "InvalidFeeToken",  # Invalid fee token.
     42: "CannotDelegateToSelf",  # Cannot delegate to self.

@@ -2646,7 +2646,7 @@ fn test_renewal_rejects_deleted_attestations_and_expiry_before_valid_from() {
     let deleted_id = client.create_attestation(&issuer, &deleted_subject, &claim_type, &None, &None, &None);
     client.request_deletion(&deleted_subject, &deleted_id);
     let deleted_renewal = client.try_renew_attestation(&issuer, &deleted_id, &Some(3_000));
-    assert_eq!(deleted_renewal, Err(Ok(crate::types::Error::InvalidStatus)));
+    assert_eq!(deleted_renewal, Err(Ok(crate::types::Error::InvalidAttestation)));
 }
 
 #[test]
@@ -3908,7 +3908,7 @@ mod ttl_tests {
             let admin = Address::generate(&env);
 
             let result = client.try_initialize(&admin, &Some(bad_days));
-            assert_eq!(result, Err(Ok(Error::InvalidTtl)));
+            assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
         }
     }
 
@@ -7089,6 +7089,35 @@ fn test_create_attestation_from_template_indexed_like_regular() {
     assert!(issuer_atts.contains(&att_id));
 }
 
+#[test]
+fn test_create_attestation_from_template_fails_when_paused() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, issuer, client) = setup(&env);
+
+    env.ledger().set_timestamp(1_000_000u64);
+
+    let template = types::AttestationTemplate {
+        claim_type: String::from_str(&env, "KYC"),
+        default_expiration_days: None,
+        metadata_template: None,
+    };
+    let tmpl_id = String::from_str(&env, "t1");
+    client.create_template(&issuer, &tmpl_id, &template);
+
+    client.pause(&admin);
+
+    let subject = Address::generate(&env);
+    let result = client.try_create_attestation_from_template(
+        &issuer,
+        &tmpl_id,
+        &subject,
+        &None,
+        &None,
+    );
+    assert_eq!(result, Err(Ok(Error::ContractPaused)));
+}
+
 // ============================================================================
 // Transfer Attestation Tests
 // ============================================================================
@@ -8041,7 +8070,7 @@ mod delegation_tests {
         let claim = String::from_str(&env, "KYC_PASSED");
 
         let result = client.try_delegate_claim_type(&issuer, &issuer, &claim, &None);
-        assert_eq!(result, Err(Ok(Error::CannotDelegateToSelf)));
+        assert_eq!(result, Err(Ok(Error::Unauthorized)));
     }
 
     #[test]
@@ -9801,7 +9830,7 @@ mod timelock_tests {
         client.execute_council_action(&admin1, &proposal_id);
 
         let result = client.try_execute_council_action(&admin1, &proposal_id);
-        assert_eq!(result, Err(Ok(Error::CouncilProposalExecuted)));
+        assert_eq!(result, Err(Ok(Error::ProposalFinalized)));
     }
 
     #[test]
@@ -12999,7 +13028,7 @@ fn test_bundle_with_duplicate_claim_types_is_rejected() {
         &None,
         &None,
     );
-    assert_eq!(result, Err(Ok(Error::DuplicateInput)));
+    assert_eq!(result, Err(Ok(Error::DuplicateAttestation)));
 
     // Nothing was written.
     assert_eq!(client.get_subject_bundles(&subject).len(), 0);
