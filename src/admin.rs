@@ -21,7 +21,7 @@ pub fn initialize(env: &Env, admin: Address, ttl_days: Option<u32>) -> Result<()
     }
     let days = ttl_days.unwrap_or(crate::constants::DEFAULT_TTL_DAYS);
     if days == 0 || days > crate::constants::MAX_TTL_DAYS {
-        return Err(Error::InvalidTtl);
+        return Err(Error::InvalidConfigValue);
     }
     let mut council: AdminCouncil = Vec::new(env);
     council.push_back(admin.clone());
@@ -41,7 +41,7 @@ pub fn transfer_admin(env: &Env, current_admin: Address, new_admin: Address) -> 
     Validation::require_admin(env, &current_admin)?;
     // A self-transfer would empty the council, so reject it (#1498).
     if new_admin == current_admin {
-        return Err(Error::InvalidAdminTransfer);
+        return Err(Error::Unauthorized);
     }
     Storage::add_admin(env, &new_admin);
     Storage::remove_admin(env, &current_admin);
@@ -53,7 +53,7 @@ pub fn propose_admin_transfer(env: &Env, current_admin: Address, new_admin: Addr
     current_admin.require_auth();
     Validation::require_admin(env, &current_admin)?;
     if new_admin == current_admin {
-        return Err(Error::InvalidAdminTransfer);
+        return Err(Error::Unauthorized);
     }
     Storage::set_pending_admin_transfer(
         env,
@@ -80,7 +80,7 @@ pub fn accept_admin_transfer(env: &Env, new_admin: Address) -> Result<(), Error>
         return Err(Error::Unauthorized);
     }
     if pending.proposed_by == pending.new_admin {
-        return Err(Error::InvalidAdminTransfer);
+        return Err(Error::Unauthorized);
     }
     Storage::add_admin(env, &new_admin);
     Storage::remove_admin(env, &pending.proposed_by);
@@ -688,7 +688,7 @@ pub fn set_ttl_days(env: &Env, admin: Address, days: u32) -> Result<(), Error> {
     admin.require_auth();
     Validation::require_admin(env, &admin)?;
     if days == 0 || days > crate::constants::MAX_TTL_DAYS {
-        return Err(Error::InvalidTtl);
+        return Err(Error::InvalidConfigValue);
     }
     Storage::set_ttl_config(env, &TtlConfig { ttl_days: days });
     if let Some(mut config) = Storage::get_contract_config(env) {
@@ -848,7 +848,7 @@ pub fn delegate_claim_type(
     Validation::validate_claim_type(&claim_type)?;
     Validation::require_registered_claim_type(env, &claim_type)?;
     if issuer == delegate {
-        return Err(Error::CannotDelegateToSelf);
+        return Err(Error::Unauthorized);
     }
     // Bridges and admins already hold privileged roles; they must not also
     // act as sub-issuers.
@@ -1034,11 +1034,11 @@ pub fn approve_council_proposal(
 
     let mut proposal = Storage::get_proposal(env, proposal_id).ok_or(Error::NotFound)?;
     if proposal.executed {
-        return Err(Error::CouncilProposalExecuted);
+        return Err(Error::ProposalFinalized);
     }
     for a in proposal.approvals.iter() {
         if a == approver {
-            return Err(Error::AlreadyApproved);
+            return Err(Error::AlreadySigned);
         }
     }
 
@@ -1060,7 +1060,7 @@ pub fn execute_council_action(
 
     let mut proposal = Storage::get_proposal(env, proposal_id).ok_or(Error::NotFound)?;
     if proposal.executed {
-        return Err(Error::CouncilProposalExecuted);
+        return Err(Error::ProposalFinalized);
     }
     // Re-check quorum against the current council, so approvals from removed
     // admins do not count and a shrinking council cannot leave stale quorum (#1502).
