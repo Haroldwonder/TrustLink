@@ -805,6 +805,10 @@ system metrics.
 
 ### Importing the dashboard
 
+For issuer-level activity, import the additional
+[`grafana-issuer-dashboard.json`](../monitoring/grafana-issuer-dashboard.json)
+as described in [Issuer activity dashboard](#issuer-activity-dashboard).
+
 Follow the same import steps described in §9 but select
 `monitoring/grafana-issuer-dashboard.json`.
 
@@ -1338,3 +1342,36 @@ issuer addresses and distribute new attestation creation across them.
   to establish a baseline growth rate.
 - Include limit headroom in capacity planning before onboarding high-volume
   issuers.
+
+
+## Issuer activity dashboard
+
+Import [`monitoring/grafana-issuer-dashboard.json`](../monitoring/grafana-issuer-dashboard.json)
+into Grafana 10 or later using **Dashboards → Import → Upload dashboard JSON
+file**, then select the Prometheus datasource that scrapes the indexer’s
+`/metrics` endpoint. Choose an **Issuer** or **All** in the dashboard filter.
+The selected time range controls the top-ten creation-volume panel.
+
+The dashboard uses the current exports in
+[`indexer/src/metrics.ts`](../indexer/src/metrics.ts):
+
+| Panel | Exported metric | Scope |
+| --- | --- | --- |
+| Creation rate and top issuers | `trustlink_issuer_attestations_total` | Per issuer |
+| Revocation rate | `trustlink_issuer_revocations_total` | Per issuer |
+| Rate-limit utilization | `trustlink_issuer_rate_limit_ratio` | Per issuer, fraction from 0 to 1 |
+| Webhook failures after retries | `trustlink_webhook_deliveries_failure_total` | Global; issuer filter does not apply |
+| Registered issuers | `trustlink_issuers_total` | Global; issuer filter does not apply |
+
+The indexer exports neither a rate-limit rejection counter nor an issuer label
+on webhook failures. Utilization is a capacity signal, not a rejection count.
+Counters describe handler observations: replay can increment them again. A
+missing series (for example, an issuer with no observed creations since startup)
+can show **No data** and does not prove zero activity. Use Prometheus job/instance
+selection at the datasource level to select the intended deployment; avoid
+summing duplicate indexer replicas as if they were independent chain activity.
+
+For file provisioning, replace `${DS_PROMETHEUS}` with the actual datasource UID
+before copying the dashboard into a provisioned folder. The `__inputs` datasource
+prompt is resolved by the UI import flow; copying the unchanged JSON into a
+provisioning directory does not perform that substitution.
