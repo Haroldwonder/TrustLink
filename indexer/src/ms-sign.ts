@@ -20,7 +20,7 @@ export async function handleMsSign(
 ): Promise<void> {
   const existing = await db.multisigProposal.findUnique({
     where: { id: proposalId },
-    select: { signers: true },
+    select: { signers: true, threshold: true, finalized: true },
   });
   if (!existing) return; // out-of-order: wait for ms_prop
 
@@ -30,6 +30,6 @@ export async function handleMsSign(
 
   await db.multisigProposal.update({
     where: { id: proposalId },
-    data: { signatureCount, signers: updatedSigners },
+    data: { signatureCount, signers: updatedSigners, finalized: existing.finalized || signatureCount >= existing.threshold },
   });
 }
