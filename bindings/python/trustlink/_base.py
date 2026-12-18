@@ -1,11 +1,11 @@
 """Shared SCVal builder utilities for TrustLink Python bindings."""
 
 from typing import Optional, List
-from stellar_sdk import Keypair, xdr
+from stellar_sdk import Keypair, scval, xdr
 
 
 def sc_str(s: str) -> xdr.SCVal:
-    return xdr.SCVal(type=xdr.SCValType.SC_VAL_TYPE_SYMBOL, sym=s.encode())
+    return scval.to_string(s)
 
 
 def sc_addr(a: str) -> xdr.SCVal:
