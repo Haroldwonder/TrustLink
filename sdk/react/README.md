@@ -34,7 +34,7 @@ function StatsPanel({ fetchGlobalStats, fetchIssuerStats, issuer }: {
 }
 ```
 
-Pass a bound or arrow function that calls your RPC client (e.g. `() => trustlinkClient.getGlobalStats()`). Memoise the fetcher with `useCallback` if the parent re-renders often, since the hooks re-fetch when the fetcher reference changes.
+Pass a bound or arrow function that calls your RPC client (e.g. `() => trustlinkClient.getGlobalStats()`). The stats hooks keep the latest fetcher in a ref; inline fetchers do not trigger repeated requests. Use `refetch` to refresh manually.
 
 ## API
 
@@ -42,7 +42,7 @@ Pass a bound or arrow function that calls your RPC client (e.g. `() => trustlink
 
 Fetches contract-wide global statistics. Mirrors the `get_global_stats` contract function.
 
-Returns `{ data: GlobalStats | null, loading, error }`.
+Returns `{ data: GlobalStats | null, loading, error, refetch }`.
 
 `GlobalStats`:
 
@@ -56,9 +56,9 @@ interface GlobalStats {
 
 ### `useIssuerStats(issuer: string, fetchStats: (issuer: string) => Promise<IssuerStats>)`
 
-Fetches statistics for the given issuer address. Re-fetches when `issuer` or the `fetchStats` reference changes.
+Fetches statistics for the given issuer address. Re-fetches when `issuer` changes. Fetcher identity changes do not trigger a request.
 
-Returns `{ data: IssuerStats | null, loading, error }`.
+Returns `{ data: IssuerStats | null, loading, error, refetch }`.
 
 `IssuerStats`:
 
