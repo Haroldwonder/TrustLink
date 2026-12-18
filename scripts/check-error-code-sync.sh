@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Verify sdk/error-codes.json matches src/errors.rs and both SDK error tables.
+# Verify error-codes.json matches src/errors.rs and both SDK error tables.
 # Usage: scripts/check-error-code-sync.sh
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CORPUS="$ROOT/sdk/error-codes.json"
+CORPUS="$ROOT/error-codes.json"
 ERRORS_RS="$ROOT/src/errors.rs"
 
 python3 - "$CORPUS" "$ERRORS_RS" "$ROOT" <<'PY'
@@ -21,7 +21,7 @@ for m in re.finditer(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\d+)\s*,", errors_rs.
     rust[int(m.group(2))] = m.group(1)
 
 if rust != corpus:
-    print("FAIL: sdk/error-codes.json does not match src/errors.rs")
+    print("FAIL: error-codes.json does not match src/errors.rs")
     only_rust = sorted(set(rust) - set(corpus))
     only_corpus = sorted(set(corpus) - set(rust))
     mismatched = sorted(k for k in set(rust) & set(corpus) if rust[k] != corpus[k])
@@ -41,7 +41,7 @@ if not py_block:
     sys.exit(1)
 py = {int(c): n for c, n in re.findall(r"(\d+)\s*:\s*\"([^\"]+)\"", py_block.group(1))}
 if py != corpus:
-    print("FAIL: Python CONTRACT_ERRORS drifted from sdk/error-codes.json")
+    print("FAIL: Python CONTRACT_ERRORS drifted from error-codes.json")
     print("  python:", py)
     print("  corpus:", corpus)
     sys.exit(1)
@@ -66,7 +66,7 @@ for code, cls in ts_raw.items():
     name = cls[:-5] if cls.endswith("Error") else cls
     ts[code] = name
 if ts != corpus:
-    print("FAIL: TypeScript ERROR_BY_CODE drifted from sdk/error-codes.json")
+    print("FAIL: TypeScript ERROR_BY_CODE drifted from error-codes.json")
     print("  typescript:", ts)
     print("  corpus:", corpus)
     sys.exit(1)

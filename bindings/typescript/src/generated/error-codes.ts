@@ -49,14 +49,14 @@ export const ERROR_CODES: Readonly<Record<number, string>> = {
   41: "InvalidFeeToken", // Invalid fee token.
   42: "CannotDelegateToSelf", // Cannot delegate to self.
   43: "AlreadyApproved", // Already approved.
-  44: "CouncilProposalExecuted", // Council proposal has already been executed.
-  45: "TimelockNotReady", // Timelock period has not elapsed yet.
-  46: "InvalidChunkSize", // `chunk_size` passed to `set_chunk_size` is 0 or otherwise out of range.
-  47: "NotRegisteredClaimType", // Claim type is not in the registry when registration is required.
-  48: "InvalidTemplateId", // Issue #1579: Template ID is empty, too long, or contains disallowed characters.
-  50: "ConflictError", // Issue #1566: A resource with this identifier already exists (e.g., template already exists).
-  52: "IssuerPendingRequestLimitExceeded", // Issuer has too many pending requests (rate limit exceeded).
-  53: "SubjectIssuerPendingRequestLimitExceeded", // Subject-issuer pair has too many pending requests (rate limit exceeded).
-  54: "ClaimTypeDeprecated", // Claim type has been deprecated; new attestations cannot be issued for it.
-  55: "InvalidConfigValue", // Issue #1519: An admin setter received an out-of-range value (e.g. zero multisig TTL, unbounded chunk size, zero limits, revocation_weight > 100).
+  44: "InvalidSourceReference", // Source reference string is missing or empty.
+  45: "InvalidChunkSize", // `chunk_size` passed to `set_chunk_size` is 0 or otherwise out of range.
+  46: "NotRegisteredClaimType", // Claim type is not in the registry when registration is required.
+  47: "VersionMismatch", // The caller's `expected_version` argument does not match the contract's currently deployed version, as returned by `get_version()`. Returned by state-changing entry points that opt into the version-guard pattern documented on [`crate::validation::Validation::require_version_match`].
+  48: "NotImplemented", // Feature not yet implemented.
+  50: "ConflictError", // Operation conflicts with the current state of the contract.
+  52: "IssuerPendingRequestLimitExceeded", // Issuer has too many pending requests.
+  53: "SubjectIssuerPendingRequestLimitExceeded", // Subject-issuer pair has too many pending requests.
+  54: "ClaimTypeDeprecated", // Claim type has been deprecated and can no longer be used.
+  55: "InvalidConfigValue", // Configuration value is invalid.
 } as const;

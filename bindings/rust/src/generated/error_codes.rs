@@ -92,18 +92,20 @@ pub enum ContractErrorCode {
     /// `chunk_size` passed to `set_chunk_size` is 0 or otherwise out of range.
     InvalidChunkSize = 46,
     /// Claim type is not in the registry when registration is required.
-    NotRegisteredClaimType = 47,
-    /// Issue #1579: Template ID is empty, too long, or contains disallowed characters.
-    InvalidTemplateId = 48,
-    /// Issue #1566: A resource with this identifier already exists (e.g., template already exists).
+    NotRegisteredClaimType = 46,
+    /// The caller's `expected_version` argument does not match the contract's currently deployed version, as returned by `get_version()`. Returned by state-changing entry points that opt into the version-guard pattern documented on [`crate::validation::Validation::require_version_match`].
+    VersionMismatch = 47,
+    /// Feature not yet implemented.
+    NotImplemented = 48,
+    /// Operation conflicts with the current state of the contract.
     ConflictError = 50,
-    /// Issuer has too many pending requests (rate limit exceeded).
+    /// Issuer has reached the maximum number of pending requests.
     IssuerPendingRequestLimitExceeded = 52,
-    /// Subject-issuer pair has too many pending requests (rate limit exceeded).
+    /// Subject-issuer pair has reached the maximum number of pending requests.
     SubjectIssuerPendingRequestLimitExceeded = 53,
-    /// Claim type has been deprecated; new attestations cannot be issued for it.
+    /// Claim type has been deprecated and can no longer be used.
     ClaimTypeDeprecated = 54,
-    /// Issue #1519: An admin setter received an out-of-range value (e.g. zero multisig TTL, unbounded chunk size, zero limits, revocation_weight > 100).
+    /// Configuration value is invalid.
     InvalidConfigValue = 55,
     /// Unrecognised contract error code.
     Unknown = 99,
@@ -155,11 +157,11 @@ impl From<u32> for ContractErrorCode {
             41 => Self::InvalidFeeToken,
             42 => Self::CannotDelegateToSelf,
             43 => Self::AlreadyApproved,
-            44 => Self::CouncilProposalExecuted,
-            45 => Self::TimelockNotReady,
-            46 => Self::InvalidChunkSize,
-            47 => Self::NotRegisteredClaimType,
-            48 => Self::InvalidTemplateId,
+            44 => Self::InvalidSourceReference,
+            45 => Self::InvalidChunkSize,
+            46 => Self::NotRegisteredClaimType,
+            47 => Self::VersionMismatch,
+            48 => Self::NotImplemented,
             50 => Self::ConflictError,
             52 => Self::IssuerPendingRequestLimitExceeded,
             53 => Self::SubjectIssuerPendingRequestLimitExceeded,
@@ -226,7 +228,8 @@ impl ContractErrorCode {
             Self::TimelockNotReady => "TimelockNotReady",
             Self::InvalidChunkSize => "InvalidChunkSize",
             Self::NotRegisteredClaimType => "NotRegisteredClaimType",
-            Self::InvalidTemplateId => "InvalidTemplateId",
+            Self::VersionMismatch => "VersionMismatch",
+            Self::NotImplemented => "NotImplemented",
             Self::ConflictError => "ConflictError",
             Self::IssuerPendingRequestLimitExceeded => "IssuerPendingRequestLimitExceeded",
             Self::SubjectIssuerPendingRequestLimitExceeded => "SubjectIssuerPendingRequestLimitExceeded",

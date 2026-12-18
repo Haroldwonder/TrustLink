@@ -26,6 +26,7 @@ const JSON_ARTIFACT = resolve(ROOT, "error-codes.json");
 const TS_SDK_GEN = resolve(ROOT, "sdk", "typescript", "src", "generated", "error-codes.ts");
 const TS_BINDINGS_GEN = resolve(ROOT, "bindings", "typescript", "src", "generated", "error-codes.ts");
 const PY_GEN = resolve(ROOT, "bindings", "python", "trustlink", "generated_error_codes.py");
+const RS_GEN = resolve(ROOT, "bindings", "rust", "src", "generated", "error_codes.rs");
 
 // ── Parse src/errors.rs ──────────────────────────────────────────────────────
 
@@ -100,6 +101,21 @@ function parseGeneratedPy(path) {
   return errors;
 }
 
+/**
+ * Parse a generated Rust file.
+ * Looks for lines like:   123 => "ErrorName",
+ * Returns Map<code, name>
+ */
+function parseGeneratedRs(path) {
+  const src = readFileSync(path, "utf8");
+  const errors = new Map();
+  for (const line of src.split("\n")) {
+    const m = line.trim().match(/^(\d+)\s*=>\s*"([^"]+)",/);
+    if (m) errors.set(parseInt(m[1], 10), m[2]);
+  }
+  return errors;
+}
+
 // ── Comparison ───────────────────────────────────────────────────────────────
 
 /**
@@ -136,6 +152,7 @@ const checks = [
   { label: "sdk/typescript/src/generated/error-codes.ts", path: TS_SDK_GEN, parse: parseGeneratedTs },
   { label: "bindings/typescript/src/generated/error-codes.ts", path: TS_BINDINGS_GEN, parse: parseGeneratedTs },
   { label: "bindings/python/trustlink/generated_error_codes.py", path: PY_GEN, parse: parseGeneratedPy },
+  { label: "bindings/rust/src/generated/error_codes.rs", path: RS_GEN, parse: parseGeneratedRs },
 ];
 
 let failed = false;
@@ -149,6 +166,14 @@ for (const check of checks) {
 
   const actual = check.parse(check.path);
   const issues = diff(canonical, actual, check.label);
+
+  // Explicitly guard the codes 50-55 range so a stale table can never silently
+  // drop these errors (they surface to users as "unknown error").
+  for (const code of [50, 51, 52, 53, 54, 55]) {
+    if (canonical.has(code) && !actual.has(code)) {
+      issues.push(`  ${check.label}: missing code #${code} (${canonical.get(code)})`);
+    }
+  }
 
   if (issues.length === 0) {
     console.log(`✅ ${check.label} — up to date`);
