@@ -9,10 +9,14 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use stellar_xdr::curr::{
     AccountId, Hash, HostFunction, InvokeContractArgs, LimitedVec, PublicKey, ScAddress,
-    ScString, ScSymbol, ScVal, ScVec, StringM, Uint256, WriteXdr,
+    ScString, ScSymbol, ScVal, ScVec, StringM, Transaction, TransactionEnvelope,
+    TransactionV1Envelope, Uint256, WriteXdr,
 };
 
-use crate::types::{Attestation, AttestationStatus, TrustLinkError, Result};
+use crate::types::{
+    Attestation, AttestationStatus, IssuerList, IssuerMetadata, IssuerStats, IssuerTier,
+    TrustLinkError, Result,
+};
 
 // ─── Encoding helpers ─────────────────────────────────────────────────────────
 
@@ -63,6 +67,15 @@ pub fn scval_vec_symbol(items: &[&str]) -> ScVal {
         v.push(scval_symbol(s)).expect("vec capacity");
     }
     ScVal::Vec(Some(ScVec(v)))
+}
+
+/// Encode a slice of Stellar account addresses (`G…`) as `SCVal::Vec([Address, …])`.
+pub fn scval_vec_address(items: &[&str]) -> Result<ScVal> {
+    let mut v = LimitedVec::new();
+    for s in items {
+        v.push(scval_address(s)?).expect("vec capacity");
+    }
+    Ok(ScVal::Vec(Some(ScVec(v))))
 }
 
 /// Build the full `HostFunction` for a read-only Soroban invocation.
@@ -274,4 +287,212 @@ pub fn scval_to_status(val: &ScVal) -> Result<AttestationStatus> {
             "unknown AttestationStatus: {other}"
         ))),
     }
+}
+
+// ─── Issuer profile decoding ──────────────────────────────────────────────────
+
+/// Decode a `ScVal` representing `IssuerTier`.
+pub fn scval_to_issuer_tier(val: &ScVal) -> Result<IssuerTier> {
+    let s = scval_to_string(val)?;
+    match s.as_str() {
+        "None" => Ok(IssuerTier::None),
+        "Basic" => Ok(IssuerTier::Basic),
+        "Verified" => Ok(IssuerTier::Verified),
+        "Enterprise" => Ok(IssuerTier::Enterprise),
+        other => Err(TrustLinkError::Conversion(format!(
+            "unknown IssuerTier: {other}"
+        ))),
+    }
+}
+
+/// Decode a `ScVal::Map` returned by `get_issuer_metadata` into [`IssuerMetadata`].
+pub fn scval_to_issuer_metadata(val: &ScVal) -> Result<IssuerMetadata> {
+    let map = match val {
+        ScVal::Map(Some(m)) => m,
+        other => {
+            return Err(TrustLinkError::Conversion(format!(
+                "expected Map for IssuerMetadata, got {other:?}"
+            )))
+        }
+    };
+
+    let mut fields: std::collections::HashMap<String, &ScVal> = std::collections::HashMap::new();
+    for entry in map.iter() {
+        let key = scval_to_string(&entry.key)?;
+        fields.insert(key, &entry.val);
+    }
+
+    let get = |name: &str| -> Result<&ScVal> {
+        fields
+            .get(name)
+            .copied()
+            .ok_or_else(|| TrustLinkError::MissingField(name.to_owned()))
+    };
+
+    Ok(IssuerMetadata {
+        issuer: scval_to_address(get("issuer")?)?,
+        name: scval_to_option_string(get("name")?)?,
+        description: scval_to_option_string(get("description")?)?,
+        website: scval_to_option_string(get("website")?)?,
+        email: scval_to_option_string(get("email")?)?,
+        logo_url: scval_to_option_string(get("logo_url")?)?,
+        tier: scval_to_issuer_tier(get("tier")?)?,
+    })
+}
+
+/// Decode a `ScVal::Map` returned by `get_issuer_stats` into [`IssuerStats`].
+pub fn scval_to_issuer_stats(val: &ScVal) -> Result<IssuerStats> {
+    let map = match val {
+        ScVal::Map(Some(m)) => m,
+        other => {
+            return Err(TrustLinkError::Conversion(format!(
+                "expected Map for IssuerStats, got {other:?}"
+            )))
+        }
+    };
+
+    let mut fields: std::collections::HashMap<String, &ScVal> = std::collections::HashMap::new();
+    for entry in map.iter() {
+        let key = scval_to_string(&entry.key)?;
+        fields.insert(key, &entry.val);
+    }
+
+    let get = |name: &str| -> Result<&ScVal> {
+        fields
+            .get(name)
+            .copied()
+            .ok_or_else(|| TrustLinkError::MissingField(name.to_owned()))
+    };
+
+    Ok(IssuerStats {
+        issuer: scval_to_address(get("issuer")?)?,
+        total_attestations: scval_to_u64(get("total_attestations")?)?,
+        active_attestations: scval_to_u64(get("active_attestations")?)?,
+        revoked_attestations: scval_to_u64(get("revoked_attestations")?)?,
+        tier: scval_to_issuer_tier(get("tier")?)?,
+    })
+}
+
+/// Decode a `ScVal::Vec` of issuer metadata maps into an [`IssuerList`].
+pub fn scval_to_issuer_list(val: &ScVal) -> Result<IssuerList> {
+    let vec = match val {
+        ScVal::Vec(Some(v)) => v,
+        ScVal::Vec(None) => {
+            return Ok(IssuerList {
+                issuers: vec![],
+                total: 0,
+            })
+        }
+        other => {
+            return Err(TrustLinkError::Conversion(format!(
+                "expected Vec for issuer list, got {other:?}"
+            )))
+        }
+    };
+
+    let mut issuers = Vec::with_capacity(vec.len());
+    for item in vec.iter() {
+        issuers.push(scval_to_issuer_metadata(item)?);
+    }
+
+    let total = issuers.len() as u64;
+    Ok(IssuerList { issuers, total })
+}
+
+// ─── Transaction assembly & signing ───────────────────────────────────────────
+
+/// Assemble a signed-ready `Transaction` from a base64-XDR transaction envelope
+/// (as returned by `simulateTransaction`'s `transactionData`) and the
+/// `minResourceFee` reported by the simulation.
+///
+/// The simulation result's `transactionData` already carries the Soroban
+/// footprint and resource fee; this helper decodes it and ensures the fee is
+/// at least `min_resource_fee`.
+pub fn assemble_transaction(
+    transaction_data_b64: &str,
+    min_resource_fee: i64,
+) -> Result<Transaction> {
+    let bytes = BASE64
+        .decode(transaction_data_b64)
+        .map_err(|e| TrustLinkError::Xdr(format!("base64 decode transactionData: {e}")))?;
+    let envelope = TransactionEnvelope::from_xdr(bytes, stellar_xdr::curr::Limits::none())
+        .map_err(|e| TrustLinkError::Xdr(format!("xdr decode transactionData: {e}")))?;
+
+    let mut tx = match envelope {
+        TransactionEnvelope::Tx(v1) => v1.tx,
+        TransactionEnvelope::TxV0(v0) => Transaction {
+            source_account: stellar_xdr::curr::MuxedAccount::Ed25519(Uint256(
+                v0.tx.source_account_ed25519.0,
+            )),
+            fee: v0.tx.fee,
+            seq_num: v0.tx.seq_num,
+            cond: stellar_xdr::curr::Preconditions::None,
+            memo: v0.tx.memo,
+            operations: v0.tx.operations,
+            ext: stellar_xdr::curr::TransactionExt::V0,
+        },
+        TransactionEnvelope::TxFeeBump(_) => {
+            return Err(TrustLinkError::Xdr(
+                "fee-bump envelopes are not supported".into(),
+            ))
+        }
+    };
+
+    if tx.fee < min_resource_fee {
+        tx.fee = min_resource_fee;
+    }
+
+    Ok(tx)
+}
+
+/// Sign a `Transaction` with the provided `SigningKey`, returning a
+/// base64-XDR `TransactionEnvelope` ready for `sendTransaction`.
+pub fn sign_transaction(
+    tx: Transaction,
+    signer: &stellar_strkey::ed25519::PrivateKey,
+) -> Result<String> {
+    use stellar_xdr::curr::{
+        DecoratedSignature, Hash, Limits, Signature, SignatureHint, TransactionSignaturePayload,
+        TransactionSignaturePayloadTaggedTransaction,
+    };
+
+    let network_id = Hash([0u8; 32]);
+    let payload = TransactionSignaturePayload {
+        network_id,
+        tagged_transaction: TransactionSignaturePayloadTaggedTransaction::Tx(tx.clone()),
+    };
+    let mut payload_bytes = Vec::new();
+    payload
+        .write_xdr(&mut payload_bytes)
+        .map_err(|e| TrustLinkError::Xdr(e.to_string()))?;
+
+    let keypair = ed25519_dalek::SigningKey::from_bytes(&signer.0);
+    use ed25519_dalek::Signer;
+    let signature = keypair.sign(&payload_bytes);
+
+    let public = stellar_strkey::ed25519::PublicKey(
+        ed25519_dalek::VerifyingKey::from(&keypair).to_bytes(),
+    );
+    let hint_bytes = &public.0[28..32];
+    let mut hint = [0u8; 4];
+    hint.copy_from_slice(hint_bytes);
+
+    let decorated = DecoratedSignature {
+        hint: SignatureHint(hint),
+        signature: Signature(
+            LimitedVec::try_from(signature.to_bytes().to_vec()).expect("signature fits"),
+        ),
+    };
+
+    let envelope = TransactionEnvelope::Tx(TransactionV1Envelope {
+        tx,
+        signatures: LimitedVec::try_from(vec![decorated]).expect("signatures fit"),
+    });
+
+    let mut buf = Vec::new();
+    envelope
+        .write_xdr(&mut buf)
+        .map_err(|e| TrustLinkError::Xdr(e.to_string()))?;
+    let _ = Limits::none();
+    Ok(BASE64.encode(&buf))
 }
