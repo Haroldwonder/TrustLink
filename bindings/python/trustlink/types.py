@@ -1,5 +1,6 @@
 """Type definitions for TrustLink contract."""
 
+from dataclasses import dataclass
 from typing import TypedDict, Optional, List, Literal
 
 AttestationStatus = Literal["Valid", "Expired", "Revoked", "Pending"]
@@ -110,6 +111,19 @@ class Delegation(TypedDict):
     delegate: str
     claim_type: str
     expiration: Optional[int]
+
+
+@dataclass
+class DisputeRecord:
+    """On-chain dispute record for an attestation."""
+    id: str
+    attestation_id: str
+    disputer: str
+    reason: str
+    status: str
+    created_at: int
+    resolved_at: Optional[int] = None
+    resolution: Optional[str] = None
 
 
 class ContractConfig(TypedDict):
