@@ -243,10 +243,10 @@ impl Validation {
     /// - Maximum 256 bytes.
     ///
     /// # Errors
-    /// - [`Error::DescriptionTooLong`] — description exceeds 256 bytes.
+    /// - [`Error::MetadataTooLong`] — description exceeds 256 bytes.
     pub fn validate_description(description: &String) -> Result<(), Error> {
         if description.len() > 256 {
-            return Err(Error::DescriptionTooLong);
+            return Err(Error::MetadataTooLong);
         }
         Ok(())
     }

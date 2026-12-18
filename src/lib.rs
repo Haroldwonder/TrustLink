@@ -1079,7 +1079,7 @@ impl TrustLinkContract {
     /// - [`Error::MetadataTooLong`] — `metadata_template` exceeds 256 bytes.
     /// - [`Error::InvalidTemplateId`] — `template_id` is empty, too long, or contains invalid characters.
     /// - [`Error::InvalidExpiration`] — `default_expiration_days` is 0 or exceeds MAX_TEMPLATE_DAYS.
-    /// - [`Error::ConflictError`] — `template_id` already exists (silent overwrite prevention).
+    /// - [`Error::DuplicateAttestation`] — `template_id` already exists (silent overwrite prevention).
     pub fn create_template(
         env: Env,
         issuer: Address,

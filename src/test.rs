@@ -2646,7 +2646,7 @@ fn test_renewal_rejects_deleted_attestations_and_expiry_before_valid_from() {
     let deleted_id = client.create_attestation(&issuer, &deleted_subject, &claim_type, &None, &None, &None);
     client.request_deletion(&deleted_subject, &deleted_id);
     let deleted_renewal = client.try_renew_attestation(&issuer, &deleted_id, &Some(3_000));
-    assert_eq!(deleted_renewal, Err(Ok(crate::types::Error::InvalidStatus)));
+    assert_eq!(deleted_renewal, Err(Ok(crate::types::Error::InvalidAttestation)));
 }
 
 #[test]
@@ -3908,7 +3908,7 @@ mod ttl_tests {
             let admin = Address::generate(&env);
 
             let result = client.try_initialize(&admin, &Some(bad_days));
-            assert_eq!(result, Err(Ok(Error::InvalidTtl)));
+            assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
         }
     }
 
@@ -8070,7 +8070,7 @@ mod delegation_tests {
         let claim = String::from_str(&env, "KYC_PASSED");
 
         let result = client.try_delegate_claim_type(&issuer, &issuer, &claim, &None);
-        assert_eq!(result, Err(Ok(Error::CannotDelegateToSelf)));
+        assert_eq!(result, Err(Ok(Error::Unauthorized)));
     }
 
     #[test]
@@ -9830,7 +9830,7 @@ mod timelock_tests {
         client.execute_council_action(&admin1, &proposal_id);
 
         let result = client.try_execute_council_action(&admin1, &proposal_id);
-        assert_eq!(result, Err(Ok(Error::CouncilProposalExecuted)));
+        assert_eq!(result, Err(Ok(Error::ProposalFinalized)));
     }
 
     #[test]
@@ -13028,7 +13028,7 @@ fn test_bundle_with_duplicate_claim_types_is_rejected() {
         &None,
         &None,
     );
-    assert_eq!(result, Err(Ok(Error::DuplicateInput)));
+    assert_eq!(result, Err(Ok(Error::DuplicateAttestation)));
 
     // Nothing was written.
     assert_eq!(client.get_subject_bundles(&subject).len(), 0);

@@ -1,5 +1,5 @@
 {
-  "generated": "2026-09-26T21:48:06.858Z",
+  "generated": "2026-09-27T00:00:00.000Z",
   "source": "src/errors.rs",
   "errors": [
     {
@@ -15,7 +15,7 @@
     {
       "code": 3,
       "name": "Unauthorized",
-      "description": "Caller lacks required permissions. Includes rejection when `issuer` equals `subject` in `create_attestation`."
+      "description": "Caller lacks required permissions. Includes rejection when `issuer` equals `subject` in `create_attestation`, when a delegate-to-self is attempted, and when an invalid admin transfer target is supplied."
     },
     {
       "code": 4,
@@ -25,7 +25,7 @@
     {
       "code": 5,
       "name": "DuplicateAttestation",
-      "description": null
+      "description": "Duplicate attestation. Also returned when a bridged source transaction has already been relayed, when a template with the same ID already exists, or when duplicate IDs appear in a batch input."
     },
     {
       "code": 6,
@@ -90,12 +90,12 @@
     {
       "code": 18,
       "name": "AlreadySigned",
-      "description": "The signer has already co-signed this proposal."
+      "description": "The signer has already co-signed this proposal. Also returned when an action has already been approved."
     },
     {
       "code": 19,
       "name": "ProposalFinalized",
-      "description": "The proposal has already been finalized."
+      "description": "The proposal has already been finalized. Also returned when a council proposal has already been executed."
     },
     {
       "code": 20,
@@ -145,7 +145,7 @@
     {
       "code": 29,
       "name": "LimitExceeded",
-      "description": "Storage limit exceeded for issuer or subject."
+      "description": "Storage limit exceeded for issuer or subject. Also returned when issuer or subject-issuer pending request counts exceed their configured limits."
     },
     {
       "code": 30,
