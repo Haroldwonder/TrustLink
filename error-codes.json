@@ -160,7 +160,7 @@
     {
       "code": 32,
       "name": "InvalidAttestation",
-      "description": "Attestation is in an invalid state (revoked, deleted, expired, or otherwise cannot be transferred, disputed, endorsed, or renewed)."
+      "description": "Attestation is in an invalid state (revoked, deleted, or otherwise cannot be transferred/disputed)."
     },
     {
       "code": 33,
@@ -208,6 +208,21 @@
       "description": "Invalid fee token."
     },
     {
+      "code": 42,
+      "name": "CannotDelegateToSelf",
+      "description": "Cannot delegate to self."
+    },
+    {
+      "code": 43,
+      "name": "AlreadyApproved",
+      "description": "Already approved."
+    },
+    {
+      "code": 44,
+      "name": "CouncilProposalExecuted",
+      "description": "Council proposal has already been executed."
+    },
+    {
       "code": 45,
       "name": "TimelockNotReady",
       "description": "Timelock period has not elapsed yet."
@@ -225,22 +240,22 @@
     {
       "code": 48,
       "name": "InvalidTemplateId",
-      "description": "Template ID is empty, too long, or contains disallowed characters."
+      "description": "Issue #1579: Template ID is empty, too long, or contains disallowed characters."
     },
     {
       "code": 50,
-      "name": "QuorumNotReached",
-      "description": "Proposal quorum has not been reached."
-    },
-    {
-      "code": 51,
-      "name": "NotImplemented",
-      "description": "Feature not yet implemented."
+      "name": "ConflictError",
+      "description": "Issue #1566: A resource with this identifier already exists (e.g., template already exists)."
     },
     {
       "code": 52,
-      "name": "VersionMismatch",
-      "description": "The caller's `expected_version` argument does not match the contract's currently deployed version, as returned by `get_version()`. Returned by state-changing entry points that opt into the version-guard pattern."
+      "name": "IssuerPendingRequestLimitExceeded",
+      "description": "Issuer has too many pending requests (rate limit exceeded)."
+    },
+    {
+      "code": 53,
+      "name": "SubjectIssuerPendingRequestLimitExceeded",
+      "description": "Subject-issuer pair has too many pending requests (rate limit exceeded)."
     },
     {
       "code": 54,
@@ -250,7 +265,7 @@
     {
       "code": 55,
       "name": "InvalidConfigValue",
-      "description": "An admin setter received an out-of-range value (e.g. zero multisig TTL, unbounded chunk size, zero limits, revocation_weight > 100, or an invalid TTL value)."
+      "description": "Issue #1519: An admin setter received an out-of-range value (e.g. zero multisig TTL, unbounded chunk size, zero limits, revocation_weight > 100)."
     }
   ]
 }

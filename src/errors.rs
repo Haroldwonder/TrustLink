@@ -125,24 +125,8 @@ pub enum Error {
     NotRegisteredClaimType = 47,
     /// Issue #1579: Template ID is empty, too long, or contains disallowed characters.
     InvalidTemplateId = 48,
-
-    // Code 49 is intentionally reserved (retired from prior use); do not reuse it.
-
-    // New variants using freed codes 50-52 (formerly ConflictError, duplicate InvalidAttestation,
-    // IssuerPendingRequestLimitExceeded — merged into DuplicateAttestation / LimitExceeded).
-    /// Proposal quorum has not been reached.
-    QuorumNotReached = 50,
-    /// Feature not yet implemented.
-    NotImplemented = 51,
-    /// The caller's `expected_version` argument does not match the contract's currently deployed
-    /// version, as returned by `get_version()`. Returned by state-changing entry points that opt
-    /// into the version-guard pattern documented on
-    /// [`crate::validation::Validation::require_version_match`].
-    VersionMismatch = 52,
-
-    // Code 53 is retired (formerly SubjectIssuerPendingRequestLimitExceeded — merged into
-    // LimitExceeded). Do not reuse this code.
-
+    /// Issue #1566: A resource with this identifier already exists (e.g., template already exists).
+    ConflictError = 50,
     /// Claim type has been deprecated; new attestations cannot be issued for it.
     ClaimTypeDeprecated = 54,
     /// Issue #1519: An admin setter received an out-of-range value (e.g. zero multisig TTL,

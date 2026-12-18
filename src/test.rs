@@ -7089,6 +7089,35 @@ fn test_create_attestation_from_template_indexed_like_regular() {
     assert!(issuer_atts.contains(&att_id));
 }
 
+#[test]
+fn test_create_attestation_from_template_fails_when_paused() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, issuer, client) = setup(&env);
+
+    env.ledger().set_timestamp(1_000_000u64);
+
+    let template = types::AttestationTemplate {
+        claim_type: String::from_str(&env, "KYC"),
+        default_expiration_days: None,
+        metadata_template: None,
+    };
+    let tmpl_id = String::from_str(&env, "t1");
+    client.create_template(&issuer, &tmpl_id, &template);
+
+    client.pause(&admin);
+
+    let subject = Address::generate(&env);
+    let result = client.try_create_attestation_from_template(
+        &issuer,
+        &tmpl_id,
+        &subject,
+        &None,
+        &None,
+    );
+    assert_eq!(result, Err(Ok(Error::ContractPaused)));
+}
+
 // ============================================================================
 // Transfer Attestation Tests
 // ============================================================================
