@@ -150,6 +150,39 @@ class TrustLinkClient:
             "has_valid_claim", self._addr(subject), self._str(claim_type)
         )
 
+    def has_valid_claim_batch(
+        self, subjects: List[str], claim_type: str,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[bool]:
+        """Check if each subject has a valid claim of the given type.
+
+        Args:
+            subjects: List of subject addresses
+            claim_type: Claim type identifier
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            List of booleans in the same order as ``subjects``
+        """
+        if not isinstance(subjects, list):
+            raise TrustLinkError("subjects must be a list")
+        for subject in subjects:
+            if not isinstance(subject, str) or not subject:
+                raise TrustLinkError("Each subject must be a non-empty string")
+            if not StrKey.is_valid_account_id(subject):
+                raise TrustLinkError(f"Invalid subject address: {subject}")
+        if not isinstance(claim_type, str) or not claim_type:
+            raise TrustLinkError("claim_type must be a non-empty string")
+        if not subjects:
+            return []
+        result = self._simulate_with_retry(
+            retry_attempts,
+            "has_valid_claim_batch",
+            self._vec_addr(subjects),
+            self._str(claim_type),
+        )
+        return self._decode_bool_vec(result)
+
     def has_valid_claim_from_issuer(
         self, subject: str, claim_type: str, issuer: str,
         *, retry_attempts: Optional[int] = None,
@@ -496,6 +529,48 @@ class TrustLinkClient:
             "get_multisig_proposal", self._str(proposal_id)
         )
 
+    def list_open_proposals(
+        self, subject: str, start: int = 0, limit: int = 50,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[MultiSigProposal]:
+        """List open multi-sig proposals for a subject.
+
+        Args:
+            subject: Subject address
+            start: Pagination offset
+            limit: Pagination limit
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            List of open MultiSigProposal records
+        """
+        if not isinstance(start, int) or start < 0:
+            raise TrustLinkError("start must be a non-negative integer")
+        if not isinstance(limit, int) or limit < 0:
+            raise TrustLinkError("limit must be a non-negative integer")
+        result = self._simulate_with_retry(
+            retry_attempts,
+            "list_open_proposals",
+            self._addr(subject),
+            self._u32(start),
+            self._u32(limit),
+        )
+        return self._decode_proposal_vec(result)
+
+    def get_multisig_ttl(
+        self, *, retry_attempts: Optional[int] = None,
+    ) -> int:
+        """Get the multi-sig proposal TTL (in ledgers).
+
+        Args:
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            TTL as an integer
+        """
+        result = self._simulate_with_retry(retry_attempts, "get_multisig_ttl")
+        return self._decode_u64(result)
+
     def is_whitelisted(
         self, issuer: str, subject: str,
         *, retry_attempts: Optional[int] = None,
@@ -664,6 +739,26 @@ class TrustLinkClient:
             self._str(proposal_id),
         )
 
+    def cancel_multisig_proposal(
+        self, proposer_secret: str, proposal_id: str,
+    ) -> Any:
+        """Cancel an open multi-sig proposal.
+
+        Args:
+            proposer_secret: Proposer secret key
+            proposal_id: Proposal ID to cancel
+
+        Returns:
+            Transaction submission response
+        """
+        proposer_addr = Keypair.from_secret(proposer_secret).public_key
+        return self._invoke(
+            proposer_secret,
+            "cancel_multisig_proposal",
+            self._addr(proposer_addr),
+            self._str(proposal_id),
+        )
+
     def add_to_whitelist(self, issuer_secret: str, subject: str) -> None:
         """Add subject to issuer's whitelist.
 
@@ -804,6 +899,54 @@ class TrustLinkClient:
             raise TrustLinkError(f"Transaction failed: {response}")
 
         return response
+
+    # ─── Decoding Helpers ──────────────────────────────────────────────────────
+
+    @staticmethod
+    def _decode_u64(val: Any) -> int:
+        """Decode an SCVal u64 into a Python int."""
+        if isinstance(val, int):
+            return val
+        u64 = getattr(val, "u64", None)
+        if u64 is not None:
+            return int(u64)
+        raise TrustLinkError(f"Expected u64 SCVal, got {val!r}")
+
+    @staticmethod
+    def _decode_bool_vec(val: Any) -> List[bool]:
+        """Decode an SCVal Vec<Bool> into a list of Python bools."""
+        if isinstance(val, list):
+            return [bool(v) for v in val]
+        vec = getattr(val, "vec", None)
+        if vec is None:
+            raise TrustLinkError(f"Expected Vec<Bool> SCVal, got {val!r}")
+        out: List[bool] = []
+        for item in vec:
+            b = getattr(item, "b", None)
+            if b is None:
+                raise TrustLinkError(f"Expected Bool SCVal element, got {item!r}")
+            out.append(bool(b))
+        return out
+
+    @staticmethod
+    def _decode_proposal_vec(val: Any) -> List[MultiSigProposal]:
+        """Decode an SCVal Vec<MultiSigProposal> into Python objects."""
+        if isinstance(val, list):
+            return list(val)
+        vec = getattr(val, "vec", None)
+        if vec is None:
+            raise TrustLinkError(f"Expected Vec<MultiSigProposal> SCVal, got {val!r}")
+        out: List[MultiSigProposal] = []
+        for item in vec:
+            if isinstance(item, MultiSigProposal):
+                out.append(item)
+                continue
+            decoder = getattr(MultiSigProposal, "from_scval", None)
+            if callable(decoder):
+                out.append(decoder(item))
+            else:
+                out.append(item)
+        return out
 
     # ─── SCVal Helpers (delegate to _base) ────────────────────────────────────
 

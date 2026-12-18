@@ -117,6 +117,35 @@ class AsyncTrustLinkClient:
             _base.sc_str(claim_type),
         )
 
+    async def has_valid_claim_batch(
+        self, subjects: List[str], claim_type: str,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[bool]:
+        """Check if each subject has a valid claim of the given type.
+
+        Args:
+            subjects: List of subject addresses
+            claim_type: Claim type identifier
+            retry_attempts: Override default retry count for this call.
+        """
+        if not isinstance(subjects, list):
+            raise TrustLinkError("subjects must be a list")
+        for subject in subjects:
+            if not isinstance(subject, str) or not subject:
+                raise TrustLinkError("Each subject must be a non-empty string")
+            _base.sc_addr(subject)
+        if not isinstance(claim_type, str) or not claim_type:
+            raise TrustLinkError("claim_type must be a non-empty string")
+        if not subjects:
+            return []
+        result = await self._simulate_with_retry(
+            retry_attempts,
+            "has_valid_claim_batch",
+            _base.sc_vec_addr(subjects),
+            _base.sc_str(claim_type),
+        )
+        return _base.decode_bool_vec(result)
+
     async def has_valid_claim_from_issuer(
         self, subject: str, claim_type: str, issuer: str,
         *, retry_attempts: Optional[int] = None,

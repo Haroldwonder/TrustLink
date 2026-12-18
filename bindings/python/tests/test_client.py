@@ -281,3 +281,125 @@ class TestClientLifecycle:
                 with TrustLinkClient(contract_id=CONTRACT_ID, rpc_url=RPC_URL):
                     raise RuntimeError("boom")
         mock_close.assert_called_once_with()
+
+
+# ── Multisig proposal management ──────────────────────────────────────────────
+
+PROPOSER_SECRET = "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+PROPOSAL_ID = 42
+
+
+def _u32_retval(value: int):
+    """Build a mock SCVal u32 return value."""
+    mock = MagicMock()
+    mock.u32 = value
+    return mock
+
+
+def _vec_bool_retval(values):
+    """Build a mock SCVal vec-of-bool return value."""
+    mock = MagicMock()
+    mock.vec = [_bool_retval(v) for v in values]
+    return mock
+
+
+class TestCancelMultisigProposal:
+    def test_encodes_proposer_address_and_proposal_id(self, client):
+        with patch.object(client, "_simulate", return_value=_bool_retval(True)) as mock_sim:
+            client.cancel_multisig_proposal(PROPOSER_SECRET, PROPOSAL_ID)
+        args = mock_sim.call_args[0]
+        assert args[0] == "cancel_multisig_proposal"
+        # Proposer address is derived from the secret key
+        assert args[1].type == client._addr(SUBJECT).type
+        assert args[2].u32 == PROPOSAL_ID
+
+    def test_raises_on_invalid_secret(self, client):
+        with pytest.raises(TrustLinkError):
+            client.cancel_multisig_proposal("not-a-valid-secret", PROPOSAL_ID)
+
+    def test_raises_on_empty_secret(self, client):
+        with pytest.raises(TrustLinkError):
+            client.cancel_multisig_proposal("", PROPOSAL_ID)
+
+
+class TestListOpenProposals:
+    def test_decodes_mocked_proposal_list(self, client):
+        proposals = [{"id": 1}, {"id": 2}]
+        with patch.object(client, "_simulate", return_value=proposals) as mock_sim:
+            result = client.list_open_proposals(SUBJECT, 0, 10)
+        assert result == proposals
+        args = mock_sim.call_args[0]
+        assert args[0] == "list_open_proposals"
+        assert args[1].type == client._addr(SUBJECT).type
+        assert args[2].u32 == 0
+        assert args[3].u32 == 10
+
+    def test_raises_on_invalid_subject_address(self, client):
+        with pytest.raises(TrustLinkError):
+            client.list_open_proposals("not-an-address", 0, 10)
+
+    def test_raises_on_negative_start(self, client):
+        with pytest.raises(TrustLinkError):
+            client.list_open_proposals(SUBJECT, -1, 10)
+
+    def test_raises_on_negative_limit(self, client):
+        with pytest.raises(TrustLinkError):
+            client.list_open_proposals(SUBJECT, 0, -5)
+
+
+class TestGetMultisigTtl:
+    def test_returns_simulated_ttl(self, client):
+        with patch.object(client, "_simulate", return_value=_u32_retval(3600)) as mock_sim:
+            result = client.get_multisig_ttl()
+        assert result == 3600
+        assert mock_sim.call_args[0][0] == "get_multisig_ttl"
+
+
+# ── has_valid_claim_batch ─────────────────────────────────────────────────────
+
+SUBJECT_B = "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ"
+SUBJECT_C = "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H"
+
+
+class TestHasValidClaimBatch:
+    def test_result_order_matches_input_order(self, client):
+        subjects = [SUBJECT, SUBJECT_B, SUBJECT_C]
+        retval = _vec_bool_retval([True, False, True])
+        with patch.object(client, "_simulate", return_value=retval) as mock_sim:
+            result = client.has_valid_claim_batch(subjects, "KYC_PASSED")
+        assert result == [True, False, True]
+        args = mock_sim.call_args[0]
+        assert args[0] == "has_valid_claim_batch"
+        assert len(args[1].vec) == 3
+        assert args[2].sym == b"KYC_PASSED"
+
+    def test_empty_list_short_circuits(self, client):
+        with patch.object(client, "_simulate") as mock_sim:
+            result = client.has_valid_claim_batch([], "KYC_PASSED")
+        assert result == []
+        mock_sim.assert_not_called()
+
+    def test_raises_on_invalid_address(self, client):
+        with pytest.raises(TrustLinkError):
+            client.has_valid_claim_batch([SUBJECT, "not-an-address"], "KYC_PASSED")
+
+    def test_raises_on_invalid_claim_type(self, client):
+        with pytest.raises(TrustLinkError):
+            client.has_valid_claim_batch([SUBJECT], "")
+
+    def test_raises_on_non_list_subjects(self, client):
+        with pytest.raises(TrustLinkError):
+            client.has_valid_claim_batch(SUBJECT, "KYC_PASSED")  # type: ignore
+
+
+@pytest.mark.asyncio
+async def test_async_has_valid_claim_batch_order():
+    from trustlink import AsyncTrustLinkClient
+
+    async_client = AsyncTrustLinkClient(contract_id=CONTRACT_ID, rpc_url=RPC_URL)
+    subjects = [SUBJECT, SUBJECT_B, SUBJECT_C]
+    retval = _vec_bool_retval([True, False, True])
+    with patch.object(async_client, "_simulate", return_value=retval) as mock_sim:
+        result = await async_client.has_valid_claim_batch(subjects, "KYC_PASSED")
+    assert result == [True, False, True]
+    assert mock_sim.call_args[0][0] == "has_valid_claim_batch"

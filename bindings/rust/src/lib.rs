@@ -54,6 +54,12 @@
 //! | [`TrustLinkClient::get_issuer_attestations`] | `get_issuer_attestations` |
 //! | [`TrustLinkClient::is_issuer`] | `is_issuer` |
 //! | [`TrustLinkClient::get_global_stats`] | `get_global_stats` |
+//! | [`TrustLinkClient::get_issuer_tier`] | `get_issuer_tier` |
+//! | [`TrustLinkClient::get_issuer_metadata`] | `get_issuer_metadata` |
+//! | [`TrustLinkClient::get_issuer_stats`] | `get_issuer_stats` |
+//! | [`TrustLinkClient::get_issuer_list`] | `get_issuer_list` |
+//! | [`TrustLinkClient::create_attestation`] | `create_attestation` |
+//! | [`TrustLinkClient::revoke_attestation`] | `revoke_attestation` |
 //!
 //! ## Error handling
 //!
@@ -69,6 +75,6 @@ pub mod xdr;
 
 pub use client::{Networks, TrustLinkClient};
 pub use types::{
-    Attestation, AttestationStatus, ClaimTypeInfo, ContractErrorCode, GlobalStats, IssuerStats,
-    MultiSigProposal, TrustLinkError,
+    Attestation, AttestationStatus, ClaimTypeInfo, ContractErrorCode, GlobalStats, IssuerListEntry,
+    IssuerMetadata, IssuerStats, IssuerTier, MultiSigProposal, SubmissionResult, TrustLinkError,
 };
