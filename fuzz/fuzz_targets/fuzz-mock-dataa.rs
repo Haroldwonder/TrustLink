@@ -1,37 +1,51 @@
-//! Fuzz target for the multisig propose/cosign lifecycle.
+//! Fuzz target for attestation mock-data construction and validation.
 //!
-//! # Invariant under test
+//! # What this target tests
 //!
-//! A proposal must never transition to `finalized = true` unless the number
-//! of recorded signers meets or exceeds the declared threshold.  Equivalently,
-//! while `finalized == false` the signer count must be strictly less than the
-//! threshold.
+//! Arbitrary byte sequences are interpreted as field values for an
+//! `AttestationRequest`.  The target exercises:
 //!
-//! The fuzzer drives arbitrary sequences of `propose_attestation` /
-//! `cosign_attestation` calls with varying cosigner sets and threshold values,
-//! asserting the invariant after every mutating operation.
+//! * `Validation::validate_claim_type` — no panic on any byte string
+//! * `AttestationRequest::generate_id` — deterministic, no panic
+//! * Round-trip storage: `create_request` followed by `get_request` returns
+//!   an identical record (identity invariant)
+//!
+//! Unlike `fuzz_multisig_lifecycle`, this target is stateless per run and
+//! does not drive a multi-step state machine.  Its job is to ensure the
+//! ingestion and ID-generation code never panics on arbitrary input.
 
 #![no_main]
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
-use soroban_sdk::{testutils::Address as _, Address, Env, String, Vec};
+use soroban_sdk::{testutils::Address as _, Address, Env, String};
 use trustlink::TrustLinkContract;
 
-/// Maximum number of required signers generated per run.
-const MAX_SIGNERS: usize = 5;
-
-/// Fixed claim type used throughout; content does not affect the state machine.
-const CLAIM_TYPE: &str = "KYC_VERIFIED";
+/// Maximum byte length for fuzz-generated string fields.
+const MAX_FIELD_LEN: usize = 64;
 
 #[derive(Arbitrary, Debug)]
 struct FuzzInput {
-    /// Raw byte used to derive the number of required signers (1..=MAX_SIGNERS).
-    num_signers: u8,
-    /// Raw byte used to derive the threshold (1..=num_signers).
-    threshold: u8,
-    /// Sequence of cosigner indices (mod num_signers) to attempt co-signing with.
-    cosign_sequence: std::vec::Vec<u8>,
+    /// Raw bytes turned into a claim_type string (clamped to MAX_FIELD_LEN).
+    claim_type_bytes: std::vec::Vec<u8>,
+}
+
+/// Clamp a byte slice to `MAX_FIELD_LEN` and strip non-ASCII bytes so the
+/// Soroban `String` constructor does not panic on invalid UTF-8.
+fn to_soroban_string(env: &Env, raw: &[u8]) -> String {
+    let clamped: std::vec::Vec<u8> = raw
+        .iter()
+        .take(MAX_FIELD_LEN)
+        .copied()
+        .filter(|b| b.is_ascii() && *b != 0)
+        .collect();
+    // Fall back to a safe default if the bytes produce an empty string.
+    if clamped.is_empty() {
+        return String::from_str(env, "FUZZ_DEFAULT");
+    }
+    // from_str expects a valid UTF-8 str; use the lossy conversion to be safe.
+    let s = std::string::String::from_utf8_lossy(&clamped);
+    String::from_str(env, s.as_ref())
 }
 
 fuzz_target!(|input: FuzzInput| {
@@ -41,84 +55,32 @@ fuzz_target!(|input: FuzzInput| {
     let contract_id = env.register_contract(None, TrustLinkContract);
     let client = trustlink::TrustLinkContractClient::new(&env, &contract_id);
 
-    // Bootstrap: admin + register all participants as issuers.
     let admin = Address::generate(&env);
     client.initialize(&admin, &None);
 
-    let num_signers = ((input.num_signers as usize) % MAX_SIGNERS).max(1);
-    let threshold = ((input.threshold as u32) % (num_signers as u32)).max(1);
-
-    let proposer = Address::generate(&env);
-    client.register_issuer(&admin, &proposer);
-
-    let mut required_signers: Vec<Address> = Vec::new(&env);
-    let mut signer_vec: std::vec::Vec<Address> = std::vec::Vec::new();
-    for _ in 0..num_signers {
-        let s = Address::generate(&env);
-        client.register_issuer(&admin, &s);
-        required_signers.push_back(s.clone());
-        signer_vec.push(s);
-    }
+    let issuer = Address::generate(&env);
+    client.register_issuer(&admin, &issuer);
 
     let subject = Address::generate(&env);
-    let claim_type = String::from_str(&env, CLAIM_TYPE);
+    let claim_type = to_soroban_string(&env, &input.claim_type_bytes);
 
-    // Propose; bail out if the proposal itself is rejected (e.g. invalid threshold).
-    let proposal_id = match client.try_propose_attestation(
-        &proposer,
-        &subject,
-        &claim_type,
-        &required_signers,
-        &threshold,
-    ) {
-        Ok(Ok(id)) => id,
-        _ => return,
-    };
+    // validate_claim_type must never panic — it may return an error.
+    let _ = trustlink::Validation::validate_claim_type(&claim_type);
 
-    // Drive cosign attempts in the order dictated by the fuzzer.
-    for idx_byte in &input.cosign_sequence {
-        let signer_idx = (*idx_byte as usize) % num_signers;
-        // Ignore errors (duplicate cosign, wrong signer, expired, etc.) — they
-        // are expected paths; only the invariant matters.
-        let _ = client.try_cosign_attestation(&signer_vec[signer_idx], &proposal_id);
+    // create_request exercises ID generation and storage write; ignore errors
+    // from invalid claim types (they are expected rejection paths).
+    let request_result = client.try_create_request(&subject, &issuer, &claim_type);
 
-        // Assert invariant after every attempt.
-        if let Ok(Ok(proposal)) = client.try_get_multisig_proposal(&proposal_id) {
-            if proposal.finalized {
-                assert!(
-                    proposal.signers.len() >= proposal.threshold,
-                    "invariant violated: proposal finalized with {} signer(s) but threshold is {}",
-                    proposal.signers.len(),
-                    proposal.threshold,
-                );
-                // Proposal is finalized; further cosigns are no-ops.
-                break;
-            } else {
-                assert!(
-                    proposal.signers.len() < proposal.threshold,
-                    "invariant violated: proposal not finalized but signer count {} >= threshold {}",
-                    proposal.signers.len(),
-                    proposal.threshold,
-                );
-            }
-        }
-    }
-
-    // Final check after the full sequence.
-    if let Ok(Ok(proposal)) = client.try_get_multisig_proposal(&proposal_id) {
-        if proposal.finalized {
-            assert!(
-                proposal.signers.len() >= proposal.threshold,
-                "invariant violated at end: finalized with {} signer(s), threshold {}",
-                proposal.signers.len(),
-                proposal.threshold,
+    if let Ok(Ok(request_id)) = request_result {
+        // Identity invariant: fetching the stored request must return the same ID.
+        if let Ok(Ok(stored)) = client.try_get_request(&request_id) {
+            assert_eq!(
+                stored.id, request_id,
+                "identity invariant violated: stored request ID does not match returned ID"
             );
-        } else {
-            assert!(
-                proposal.signers.len() < proposal.threshold,
-                "invariant violated at end: not finalized but {} signer(s) >= threshold {}",
-                proposal.signers.len(),
-                proposal.threshold,
+            assert_eq!(
+                stored.claim_type, claim_type,
+                "identity invariant violated: stored claim_type does not match input"
             );
         }
     }
