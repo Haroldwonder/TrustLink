@@ -14,6 +14,7 @@ from .types import (
     ContractConfig,
     ContractMetadata,
     Delegation,
+    DisputeRecord,
     GlobalStats,
     TrustLinkError,
     decode_contract_error,
@@ -336,6 +337,39 @@ class AsyncTrustLinkClient:
             _base.sc_str(claim_type),
         )
 
+    async def get_dispute(
+        self, dispute_id: str,
+        *, retry_attempts: Optional[int] = None,
+    ) -> DisputeRecord:
+        """Get a dispute record.
+
+        Args:
+            dispute_id: Dispute identifier
+            retry_attempts: Override default retry count for this call.
+        """
+        return await self._simulate_with_retry(
+            retry_attempts,
+            "get_dispute", _base.sc_str(dispute_id)
+        )
+
+    async def has_valid_undisputed_claim(
+        self, subject: str, claim_type: str,
+        *, retry_attempts: Optional[int] = None,
+    ) -> bool:
+        """Check if subject has a valid claim that is not under dispute.
+
+        Args:
+            subject: Subject address
+            claim_type: Claim type identifier
+            retry_attempts: Override default retry count for this call.
+        """
+        return await self._simulate_with_retry(
+            retry_attempts,
+            "has_valid_undisputed_claim",
+            _base.sc_addr(subject),
+            _base.sc_str(claim_type),
+        )
+
     # ─── Write Operations ──────────────────────────────────────────────────────
     # Write operations are NOT retried automatically — retrying a submitted
     # transaction can cause double-submission.  Callers who need idempotency
@@ -420,6 +454,36 @@ class AsyncTrustLinkClient:
             "cosign_attestation",
             _base.sc_addr(issuer_addr),
             _base.sc_str(proposal_id),
+        )
+
+    async def dispute_attestation(
+        self,
+        challenger_secret: str,
+        attestation_id: str,
+        reason: str,
+    ) -> str:
+        challenger_addr = Keypair.from_secret(challenger_secret).public_key
+        return await self._invoke(
+            challenger_secret,
+            "dispute_attestation",
+            _base.sc_addr(challenger_addr),
+            _base.sc_str(attestation_id),
+            _base.sc_str(reason),
+        )
+
+    async def resolve_dispute(
+        self,
+        admin_secret: str,
+        dispute_id: str,
+        upheld: bool,
+    ) -> None:
+        admin_addr = Keypair.from_secret(admin_secret).public_key
+        await self._invoke(
+            admin_secret,
+            "resolve_dispute",
+            _base.sc_addr(admin_addr),
+            _base.sc_str(dispute_id),
+            _base.sc_bool(upheld),
         )
 
     # ─── Internal Helpers ──────────────────────────────────────────────────────
