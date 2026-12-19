@@ -1,0 +1,346 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Attestation {
+  id               String       @id           // deterministic hash ID from the contract
+  issuer           String
+  subject          String
+  claimType        String
+  timestamp        BigInt
+  expiration       BigInt?
+  isRevoked        Boolean      @default(false)
+  revocationReason String?
+  metadata         String?
+  imported         Boolean      @default(false)
+  bridged          Boolean      @default(false)
+  sourceChain      String?
+  sourceTx         String?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  auditEntries     AuditEntry[]
+
+  @@index([subject])
+  @@index([issuer])
+  @@index([claimType])
+  @@index([subject, claimType])
+  @@index([timestamp])
+  // Composite indexes for efficient paginated queries with ORDER BY (timestamp DESC, id DESC)
+  // Without these, Postgres must sort all rows for a busy subject/issuer on each page
+  @@index([subject, timestamp, id])
+  @@index([issuer, timestamp, id])
+}
+
+model AuditEntry {
+  id            Int         @id @default(autoincrement())
+  attestationId String
+  attestation   Attestation @relation(fields: [attestationId], references: [id])
+  action        String      // "Created", "Revoked", "Renewed", "Transferred", etc.
+  actor         String
+  details       String?
+  ledger        Int
+  timestamp     BigInt
+  createdAt     DateTime    @default(now())
+
+  @@index([attestationId])
+}
+
+// Issuer registry — tracks on-chain registered issuers and their metadata
+model Issuer {
+  address      String   @id // issuer address
+  name         String   @default("")
+  url          String?
+  description  String?
+  tier         String   @default("basic")
+  rateLimit    Int?
+  registeredAt DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([tier])
+}
+
+model MultisigProposal {
+  id              String   @id           // proposal ID from the contract
+  subject         String
+  proposer        String
+  claimType       String
+  threshold       Int
+  signers         String[] // array of signer addresses that have co-signed
+  signatureCount  Int      @default(1)
+  finalized       Boolean  @default(false)
+  expiresAt       BigInt
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([subject])
+  @@index([proposer])
+  @@index([finalized])
+  @@index([subject, finalized])
+}
+
+// Singleton row (id=1) tracking the last fully-processed ledger sequence.
+model Checkpoint {
+  id     Int @id @default(1)
+  ledger Int
+}
+
+// Archival configuration: retention window and last archival timestamp
+model ArchivalConfig {
+  id                      Int      @id @default(1)
+  retentionDaysRaw        Int      @default(30)     // How many days to keep raw events in hot storage
+  archiveEnabled          Boolean  @default(false)  // Enable archival jobs
+  archivePath             String   @default("s3://trustlink-events-archive") // Archive destination (S3, GCS, or local path)
+  lastArchivedAt          DateTime?                 // Timestamp of last successful archival
+  lastArchivedAttemptAt   DateTime?                 // Timestamp of last archival attempt (success or fail)
+  lastArchivalError       String?                   // Error message from last failed archival
+  compressionEnabled      Boolean  @default(true)  // Enable gzip compression for archived files
+}
+
+// Event archive metadata: tracks which batches have been archived
+model ArchivedEventBatch {
+  id                String   @id @default(cuid())
+  fromLedger        Int
+  toLedger          Int
+  recordCount       Int                            // Number of event records archived
+  archivePath       String                         // Full path to archived file in storage
+  compressedSize    BigInt                         // Size of compressed archive
+  uncompressedSize  BigInt                         // Original size before compression
+  archivedAt        DateTime @default(now())
+  checksum          String                         // SHA-256 checksum for integrity verification
+
+  @@index([archivedAt])
+  @@index([fromLedger, toLedger])
+}
+
+// Raw events table (new) — transient event storage for real-time processing
+// Events are archived and pruned based on ArchivalConfig.retentionDaysRaw
+model RawEvent {
+  id              String   @id @default(cuid())
+  ledger          Int
+  eventType       String
+  contractId      String
+  topic0          String?  // First topic (usually event type)
+  topic1          String?  // Second topic (usually subject/address)
+  topic2          String?  // Third topic if present
+  topic3          String?  // Fourth topic if present
+  dataJson        String   // Full event data as JSON
+  createdAt       DateTime @default(now())
+
+  @@index([ledger])
+  @@index([eventType])
+  @@index([createdAt])
+  @@index([contractId])
+}
+
+// #1506 / #1518: Migration creating the bridge registry and config-change
+// history tables. See indexer/prisma/migrations/20240101000000_add_bridge_and_config_change/migration.sql
+//
+// #975: Dead-letter table for events that failed processing.
+// Failed events are written here instead of being silently dropped, so
+// operators can inspect and reprocess them. Status transitions:
+//   PENDING  → RETRYING  (operator/automated retry in progress)
+//   RETRYING → RESOLVED  (retry succeeded)
+//   RETRYING → PENDING   (retry failed again, back to queue)
+enum DeadLetterStatus {
+  PENDING
+  RETRYING
+  RESOLVED
+}
+
+// #975: Persists events whose handler threw an unhandled error.
+// Operators can query this table, fix the root cause, and reprocess by
+// setting status back to PENDING and triggering the reprocess endpoint.
+model EventDeadLetter {
+  id             String           @id @default(cuid())
+  ledger         Int
+  eventType      String           // raw topic string (e.g. "created", "revoked")
+  contractId     String
+  topic0         String?
+  topic1         String?
+  topic2         String?
+  eventDataJson  String           // serialised scValToNative(ev.value)
+  errorMessage   String
+  errorStack     String?
+  attemptCount   Int              @default(1)
+  status         DeadLetterStatus @default(PENDING)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  resolvedAt     DateTime?
+
+  @@index([status])
+  @@index([eventType])
+  @@index([ledger])
+  @@index([createdAt])
+  @@map("event_dead_letters")
+}
+
+model Webhook {
+  id                      String   @id @default(cuid())
+  url                     String
+  // secret_encrypted stores the AES-GCM encrypted webhook secret (base64-encoded)
+  // Minimum 32 random bytes before encryption, enforced by validateWebhookSecret()
+  secret_encrypted        String
+  // next_secret_encrypted is used during rotation grace period to support dual-signing
+  next_secret_encrypted   String?
+  // rotatedAt tracks when the secret was last rotated
+  rotatedAt               DateTime @default(now()) @updatedAt
+  active                  Boolean  @default(true)
+  eventTypes              String[] @default([])
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+  
+  @@index([rotatedAt])
+}
+
+enum WebhookFailureStatus {
+  FAILED
+  RETRYING
+  RECOVERED
+}
+
+model WebhookFailure {
+  id           String               @id @default(cuid())
+  webhookId    String?              // nullable — webhook may be deleted
+  url          String
+  eventType    String
+  payload      String               // JSON body sent
+  statusCode   Int?                 // HTTP status if a response was received
+  errorMessage String?
+  attemptCount Int                  @default(5)
+  status       WebhookFailureStatus @default(FAILED)
+  failedAt     DateTime             @default(now())
+  resolvedAt   DateTime?
+  updatedAt    DateTime             @updatedAt
+
+  @@index([status])
+  @@index([webhookId])
+  @@index([eventType])
+  @@index([failedAt])
+  @@map("webhook_failures")
+}
+
+enum RequestStatus {
+  PENDING
+  FULFILLED
+  REJECTED
+  CANCELLED
+  EXPIRED
+}
+
+model AttestationRequest {
+  id              String        @id           // deterministic hash ID from the contract
+  subject         String
+  issuer          String
+  claimType       String
+  requestedAt     BigInt
+  expiresAt       BigInt
+  status          RequestStatus @default(PENDING)
+  fulfillmentId   String?                     // attestation ID when fulfilled
+  rejectionReason String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([issuer])
+  @@index([subject])
+  @@index([status])
+  @@index([issuer, status])
+  @@map("attestation_requests")
+}
+
+model Endorsement {
+  id            String   @id @default(cuid())
+  attestationId String
+  endorser      String
+  timestamp     BigInt
+  createdAt     DateTime @default(now())
+
+  @@index([attestationId])
+  @@index([endorser])
+  @@unique([attestationId, endorser])
+}
+
+model Template {
+  id         String   @id @default(cuid())
+  templateId String   @unique
+  issuer     String
+  claimType  String
+  createdAt  DateTime @default(now())
+
+  @@index([issuer])
+}
+
+model Delegation {
+  id        String   @id @default(cuid())
+  delegator String
+  delegate  String
+  claimType String
+  expiresAt BigInt
+  revoked   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@unique([delegator, delegate, claimType])
+  @@index([delegator])
+  @@index([delegate])
+}
+
+model WhitelistEntry {
+  id        String   @id @default(cuid())
+  issuer    String
+  subject   String
+  createdAt DateTime @default(now())
+
+  @@unique([issuer, subject])
+  @@index([issuer])
+  @@index([subject])
+}
+
+model CouncilAction {
+  id        String   @id @default(cuid())
+  actionId  String   @unique
+  proposer  String
+  approvals String[]
+  executed  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([executed])
+  @@index([proposer])
+}
+
+// #1506: Bridge registry — tracks on-chain registered bridge contracts.
+// A bridge is registered via `register_bridge` (brg_reg) and deregistered
+// via `remove_bridge` (brg_rem). Removed bridges keep their row for audit
+// purposes (removedAt set, active=false).
+model Bridge {
+  address      String    @id // bridge contract address
+  registeredAt DateTime  @default(now())
+  removedAt    DateTime?
+  active       Boolean   @default(true)
+
+  @@index([active])
+  @@index([registeredAt])
+}
+
+// #1518: Config-change history — one row per admin setter invocation.
+// `key` is the config key Symbol (e.g. "fee", "rate_limit", "chunk_size").
+// `oldValue` / `newValue` hold the serialised values as JSON.
+model ConfigChange {
+  id        String   @id @default(cuid())
+  admin     String
+  key       String
+  oldValue  Json?
+  newValue  Json?
+  ledger    Int
+  timestamp BigInt
+  createdAt DateTime @default(now())
+
+  @@index([key])
+  @@index([ledger])
+  @@index([admin])
+  @@index([createdAt])
+  @@map("config_changes")
+}
