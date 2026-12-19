@@ -8,8 +8,19 @@
 #![cfg(test)]
 
 use proptest::prelude::*;
-use soroban_sdk::{testutils::Address as _, Address, Env, String};
+use soroban_sdk::{
+    testutils::{Address as _, EnvTestConfig},
+    Address, Env, String,
+};
 use trustlink::types::Attestation;
+
+/// `Env` that does not write a `test_snapshots/` file when dropped. Every
+/// proptest case creates its own `Env`, so snapshots would be numerous and random.
+fn env_without_snapshots() -> Env {
+    Env::new_with_config(EnvTestConfig {
+        capture_snapshot_at_drop: false,
+    })
+}
 
 fn gen_id(env: &Env, issuer: &Address, subject: &Address, claim_type: &str, ts: u64) -> String {
     Attestation::generate_id(env, issuer, subject, &String::from_str(env, claim_type), ts)
@@ -37,7 +48,7 @@ proptest! {
         ts_b in 0u64..u64::MAX - 1,
     ) {
         prop_assume!(ts_a != ts_b);
-        let env = Env::default();
+        let env = env_without_snapshots();
         let issuer  = Address::generate(&env);
         let subject = Address::generate(&env);
         let id_a = gen_id(&env, &issuer, &subject, "KYC_PASSED", ts_a);
@@ -51,7 +62,7 @@ proptest! {
         claim_b in claim_type_strategy(),
     ) {
         prop_assume!(claim_a != claim_b);
-        let env = Env::default();
+        let env = env_without_snapshots();
         let issuer  = Address::generate(&env);
         let subject = Address::generate(&env);
         let ts = 1_700_000_000u64;
@@ -62,7 +73,7 @@ proptest! {
 
     #[test]
     fn prop_swapped_issuer_subject_produces_different_id(ts in 0u64..u64::MAX) {
-        let env = Env::default();
+        let env = env_without_snapshots();
         let a = Address::generate(&env);
         let b = Address::generate(&env);
         // Only meaningful when the two addresses differ (always true for generate).
@@ -82,7 +93,7 @@ proptest! {
         claim in claim_type_strategy(),
         ts in 0u64..u64::MAX,
     ) {
-        let env = Env::default();
+        let env = env_without_snapshots();
         let issuer  = Address::generate(&env);
         let subject = Address::generate(&env);
         let id1 = gen_id(&env, &issuer, &subject, &claim, ts);
@@ -101,7 +112,7 @@ proptest! {
         claim in claim_type_strategy(),
         ts in 0u64..u64::MAX,
     ) {
-        let env = Env::default();
+        let env = env_without_snapshots();
         let issuer  = Address::generate(&env);
         let subject = Address::generate(&env);
         let id = gen_id(&env, &issuer, &subject, &claim, ts);
