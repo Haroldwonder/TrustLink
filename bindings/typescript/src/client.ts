@@ -586,6 +586,35 @@ export class TrustLinkClient {
     return this.simulate("has_valid_claim", [addr(subject), str(claimType)]) as Promise<boolean>;
   }
 
+  /**
+   * Return one boolean per subject, indicating whether that subject holds a
+   * valid attestation of the given claim type (wraps `has_valid_claim_batch`).
+   *
+   * The result is aligned index-for-index with `subjects`, so the n-th entry
+   * always answers for the n-th subject — reordering or deduplicating the
+   * input is never performed.
+   *
+   * @param subjects - Non-empty list of subject addresses to check.
+   * @param claimType - The claim type to check.
+   * @throws TrustLinkError if `subjects` is not a non-empty array.
+   * @throws InvalidAddressError if any subject address is malformed.
+   * @throws InvalidClaimTypeError if `claimType` is malformed.
+   */
+  async hasValidClaimBatch(subjects: string[], claimType: string): Promise<boolean[]> {
+    if (!Array.isArray(subjects)) {
+      throw new TrustLinkError("subjects must be an array of addresses");
+    }
+    if (subjects.length === 0) {
+      throw new TrustLinkError("subjects must not be empty");
+    }
+    subjects.forEach((subject) => validateAddress(subject));
+    validateClaimType(claimType);
+    return this.simulate("has_valid_claim_batch", [
+      vecAddr(subjects),
+      str(claimType),
+    ]) as Promise<boolean[]>;
+  }
+
   /** Return true if the subject holds a valid attestation of the given claim type from a specific issuer. */
   async hasValidClaimFromIssuer(subject: string, claimType: string, issuer: string): Promise<boolean> {
     validateAddress(subject);
