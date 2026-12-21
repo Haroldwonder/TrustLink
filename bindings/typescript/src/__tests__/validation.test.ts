@@ -5,9 +5,11 @@ import {
   validateNonNegative,
   validatePositive,
   validateAttestationId,
+  validateEvidenceHash,
   InvalidAddressError,
   InvalidClaimTypeError,
   InvalidNumericValueError,
+  InvalidEvidenceHashError,
   TrustLinkError,
 } from "../validation";
 
@@ -97,5 +99,40 @@ describe("validateAttestationId", () => {
     expect(() => validateAttestationId("")).toThrow(TrustLinkError);
     expect(() => validateAttestationId("abc123")).toThrow(TrustLinkError);
     expect(() => validateAttestationId("A".repeat(32))).toThrow(TrustLinkError);
+  });
+});
+
+describe("validateEvidenceHash", () => {
+  const validHash = "a".repeat(64);
+
+  it("accepts a valid 64-character lowercase hex string", () => {
+    expect(() => validateEvidenceHash(validHash)).not.toThrow();
+  });
+
+  it("accepts a valid hash with mixed case hex", () => {
+    // Should accept and validate
+    expect(() => validateEvidenceHash("AaBbCcDd" + "0".repeat(56))).not.toThrow();
+  });
+
+  it("rejects an empty hash", () => {
+    expect(() => validateEvidenceHash("")).toThrow(InvalidEvidenceHashError);
+  });
+
+  it("rejects a hash that is too short", () => {
+    expect(() => validateEvidenceHash("abc")).toThrow(InvalidEvidenceHashError);
+  });
+
+  it("rejects a hash that is too long", () => {
+    expect(() => validateEvidenceHash("a".repeat(65))).toThrow(InvalidEvidenceHashError);
+  });
+
+  it("rejects a hash with invalid characters", () => {
+    expect(() => validateEvidenceHash("g".repeat(64))).toThrow(InvalidEvidenceHashError);
+    expect(() => validateEvidenceHash("!".repeat(64))).toThrow(InvalidEvidenceHashError);
+  });
+
+  it("rejects non-string values", () => {
+    expect(() => validateEvidenceHash(null as any)).toThrow(InvalidEvidenceHashError);
+    expect(() => validateEvidenceHash(undefined as any)).toThrow(InvalidEvidenceHashError);
   });
 });

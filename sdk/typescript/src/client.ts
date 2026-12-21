@@ -267,6 +267,36 @@ export class TrustLinkClient {
   }
 
   /**
+   * Returns the chunk size for batch operations (admin dashboard).
+   * @returns Chunk size as a number.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getChunkSize(): Promise<number> {
+    return this.simulate<number>("get_chunk_size");
+  }
+
+  /**
+   * Returns the maximum attestations per subject, or null if unlimited (admin dashboard).
+   * @returns Max attestations per subject, or null if unlimited.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getMaxAttestationsPerSubject(): Promise<number | null> {
+    return this.simulate<number | null>("get_max_attestations_per_subject");
+  }
+
+  /**
+   * Returns whether metadata hash only mode is enabled (admin dashboard).
+   * @returns True if metadata hash only mode is enabled.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getMetadataHashOnly(): Promise<boolean> {
+    return this.simulate<boolean>("get_metadata_hash_only");
+  }
+
+  /**
    * Returns global statistics for the contract.
    * @returns Global stats object.
    * @throws {NotInitializedError} If the contract has not been initialized.
@@ -1162,6 +1192,48 @@ export class TrustLinkClient {
    */
   async getRequest(requestId: string): Promise<AttestationRequest> {
     return this.getAttestationRequest(requestId);
+  }
+
+  /**
+   * Returns pending attestation requests for an issuer (paginated).
+   * @param issuer - Stellar address of the issuer.
+   * @param start - Zero-based page offset.
+   * @param limit - Maximum number of requests to return.
+   * @returns Array of pending attestation requests.
+   * @throws {InvalidAddressError} If the issuer address is invalid.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getPendingRequests(issuer: string, start: number, limit: number): Promise<AttestationRequest[]> {
+    validateAddress(issuer);
+    this.validatePagination(start, limit);
+    return this.simulate<AttestationRequest[]>(
+      "get_pending_requests",
+      this.addr(issuer),
+      this.u32(start),
+      this.u32(limit)
+    );
+  }
+
+  /**
+   * Returns attestation requests by a subject (paginated, newest first).
+   * @param subject - Stellar address of the subject.
+   * @param start - Zero-based page offset.
+   * @param limit - Maximum number of requests to return.
+   * @returns Array of attestation requests for the subject.
+   * @throws {InvalidAddressError} If the subject address is invalid.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getRequestsBySubject(subject: string, start: number, limit: number): Promise<AttestationRequest[]> {
+    validateAddress(subject);
+    this.validatePagination(start, limit);
+    return this.simulate<AttestationRequest[]>(
+      "get_requests_by_subject",
+      this.addr(subject),
+      this.u32(start),
+      this.u32(limit)
+    );
   }
 
   // ── Endorsements ──────────────────────────────────────────────────────────

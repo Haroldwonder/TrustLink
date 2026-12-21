@@ -45,6 +45,7 @@ import {
   validateNonNegative,
   validatePositive,
   validateAttestationId,
+  validateEvidenceHash,
   TrustLinkError,
 } from "./validation";
 
@@ -59,7 +60,7 @@ import {
 export type { Attestation, AttestationStatus, AuditEntry, ClaimTypeInfo,
   ContractConfig, ContractMetadata, Delegation, Endorsement, FeeConfig, GlobalStats,
   HealthStatus, IssuerMetadata, IssuerStats, IssuerTier, MultiSigProposal,
-  TtlConfig, RevocationList, RevocationListFormat };
+  TtlConfig, RevocationList, RevocationListFormat, AttestationRequest, RequestStatus };
 
 // ─── Client options ───────────────────────────────────────────────────────────
 
@@ -501,6 +502,56 @@ export class TrustLinkClient {
     ], issuer) as unknown as Promise<number>;
   }
 
+  // ─── Whitelist (Issuer-managed) ─────────────────────────────────────────────
+
+  /** Add a subject to the issuer's whitelist. Issuer only. */
+  async addToWhitelist(issuer: Keypair, subject: string): Promise<string> {
+    validateAddress(subject);
+    return this.invoke("add_to_whitelist", [
+      addr(issuer.publicKey()),
+      addr(subject),
+    ], issuer);
+  }
+
+  /** Bulk add subjects to the issuer's whitelist. Issuer only. */
+  async bulkAddToWhitelist(issuer: Keypair, subjects: string[]): Promise<string> {
+    subjects.forEach(s => validateAddress(s));
+    return this.invoke("bulk_add_to_whitelist", [
+      addr(issuer.publicKey()),
+      vecAddr(subjects),
+    ], issuer);
+  }
+
+  /** Remove a subject from the issuer's whitelist. Issuer only. */
+  async removeFromWhitelist(issuer: Keypair, subject: string): Promise<string> {
+    validateAddress(subject);
+    return this.invoke("remove_from_whitelist", [
+      addr(issuer.publicKey()),
+      addr(subject),
+    ], issuer);
+  }
+
+  /** Return true if the subject is whitelisted with the issuer. */
+  async isWhitelisted(issuer: string, subject: string): Promise<boolean> {
+    validateAddress(issuer);
+    validateAddress(subject);
+    return this.simulate("is_whitelisted", [addr(issuer), addr(subject)]) as Promise<boolean>;
+  }
+
+  /** Return true if the issuer has whitelist mode enabled. */
+  async isWhitelistEnabled(issuer: string): Promise<boolean> {
+    validateAddress(issuer);
+    return this.simulate("is_whitelist_enabled", [addr(issuer)]) as Promise<boolean>;
+  }
+
+  /** Enable or disable whitelist mode for an issuer. Issuer only. */
+  async setWhitelistEnabled(issuer: Keypair, enabled: boolean): Promise<string> {
+    return this.invoke("set_whitelist_enabled", [
+      addr(issuer.publicKey()),
+      bool(enabled),
+    ], issuer);
+  }
+
   /** Renew (extend or clear) the expiration of an attestation. Issuer only. */
   async renewAttestation(issuer: Keypair, attestationId: string, newExpiration?: bigint): Promise<string> {
     return this.invoke("renew_attestation", [
@@ -525,6 +576,90 @@ export class TrustLinkClient {
       addr(subject.publicKey()),
       str(attestationId),
     ], subject);
+  }
+
+  // ─── Pull-based Request Flow ───────────────────────────────────────────────
+
+  /** Submit a pull-based attestation request to an issuer. */
+  async requestAttestation(
+    subject: Keypair,
+    issuer: string,
+    claimType: string,
+    evidenceHash?: string,
+  ): Promise<string> {
+    validateAddress(issuer);
+    validateClaimType(claimType);
+    if (evidenceHash !== undefined) {
+      validateEvidenceHash(evidenceHash);
+    }
+    return this.invoke("request_attestation", [
+      addr(subject.publicKey()),
+      addr(issuer),
+      str(claimType),
+      optionVal(evidenceHash !== undefined ? nativeToScVal(evidenceHash, { type: "bytes" }) : null),
+    ], subject);
+  }
+
+  /** Fulfill a pending attestation request. Issuer only. Returns the attestation ID. */
+  async fulfillRequest(
+    issuer: Keypair,
+    requestId: string,
+    expiration?: bigint,
+  ): Promise<string> {
+    return this.invoke("fulfill_request", [
+      addr(issuer.publicKey()),
+      str(requestId),
+      optionVal(expiration !== undefined ? u64(expiration) : null),
+    ], issuer);
+  }
+
+  /** Reject a pending attestation request. Issuer only. */
+  async rejectRequest(
+    issuer: Keypair,
+    requestId: string,
+    reason?: string,
+  ): Promise<string> {
+    return this.invoke("reject_request", [
+      addr(issuer.publicKey()),
+      str(requestId),
+      optionVal(reason !== undefined ? str(reason) : null),
+    ], issuer);
+  }
+
+  /** Cancel a pending attestation request. Subject only. */
+  async cancelRequest(subject: Keypair, requestId: string): Promise<string> {
+    return this.invoke("cancel_request", [
+      addr(subject.publicKey()),
+      str(requestId),
+    ], subject);
+  }
+
+  /** Clean up expired pending requests. Issuer only. */
+  async cleanupExpiredRequests(issuer: Keypair): Promise<string> {
+    return this.invoke("cleanup_expired_requests", [
+      addr(issuer.publicKey()),
+    ], issuer);
+  }
+
+  /** Return a single attestation request by ID. */
+  async getAttestationRequest(requestId: string): Promise<AttestationRequest> {
+    return this.simulate("get_attestation_request", [str(requestId)]) as Promise<AttestationRequest>;
+  }
+
+  /** Return pending attestation requests for an issuer (paginated). */
+  async getPendingRequests(issuer: string, start: number, limit: number): Promise<AttestationRequest[]> {
+    validateAddress(issuer);
+    validateNonNegative(start, "start");
+    validatePositive(limit, "limit");
+    return this.simulate("get_pending_requests", [addr(issuer), u32(start), u32(limit)]) as Promise<AttestationRequest[]>;
+  }
+
+  /** Return attestation requests by subject (paginated, newest first). */
+  async getRequestsBySubject(subject: string, start: number, limit: number): Promise<AttestationRequest[]> {
+    validateAddress(subject);
+    validateNonNegative(start, "start");
+    validatePositive(limit, "limit");
+    return this.simulate("get_requests_by_subject", [addr(subject), u32(start), u32(limit)]) as Promise<AttestationRequest[]>;
   }
 
   // ─── Queries ─────────────────────────────────────────────────────────────────
@@ -741,6 +876,23 @@ export class TrustLinkClient {
   /** Return a lightweight health status for monitoring dashboards. */
   async healthCheck(): Promise<HealthStatus> {
     return this.simulate("health_check", []) as Promise<HealthStatus>;
+  }
+
+  // ─── Admin Dashboard Settings ───────────────────────────────────────────────
+
+  /** Return the chunk size for batch operations (admin dashboard). */
+  async getChunkSize(): Promise<number> {
+    return this.simulate("get_chunk_size", []) as Promise<number>;
+  }
+
+  /** Return the maximum attestations per subject, or null if unlimited (admin dashboard). */
+  async getMaxAttestationsPerSubject(): Promise<number | null> {
+    return this.simulate("get_max_attestations_per_subject", []) as Promise<number | null>;
+  }
+
+  /** Return whether metadata hash only mode is enabled (admin dashboard). */
+  async getMetadataHashOnly(): Promise<boolean> {
+    return this.simulate("get_metadata_hash_only", []) as Promise<boolean>;
   }
 
   /**
