@@ -75,6 +75,41 @@ pub struct GlobalStats {
     pub total_issuers: u64,
 }
 
+// ─── IssuerTier ──────────────────────────────────────────────────────────────
+
+/// Issuer verification tier assigned by the contract admin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub enum IssuerTier {
+    /// No tier assigned (unregistered or unverified issuer).
+    None,
+    /// Basic verification level.
+    Basic,
+    /// Verified issuer level.
+    Verified,
+    /// Premium issuer level.
+    Premium,
+}
+
+// ─── IssuerMetadata ──────────────────────────────────────────────────────────
+
+/// Optional profile metadata registered for an issuer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IssuerMetadata {
+    /// Display name of the issuer.
+    pub name: Option<String>,
+    /// Human-readable description of the issuer.
+    pub description: Option<String>,
+    /// Website URL for the issuer.
+    pub website: Option<String>,
+    /// Contact information (email, support link, etc.).
+    pub contact: Option<String>,
+    /// Optional logo URL.
+    pub logo_url: Option<String>,
+    /// Optional social handle or additional identifier.
+    pub social: Option<String>,
+}
+
 // ─── IssuerStats ─────────────────────────────────────────────────────────────
 
 /// Per-issuer statistics returned by the contract.
@@ -82,6 +117,25 @@ pub struct GlobalStats {
 pub struct IssuerStats {
     /// Total number of attestations ever issued by this address.
     pub total_issued: u64,
+    /// Number of attestations currently active (valid and not expired).
+    pub active: u64,
+    /// Number of attestations issued by this address that have been revoked.
+    pub revoked: u64,
+    /// Number of attestations issued by this address that have expired.
+    pub expired: u64,
+}
+
+// ─── IssuerListEntry ─────────────────────────────────────────────────────────
+
+/// A single entry returned by `get_issuer_list`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IssuerListEntry {
+    /// Address of the issuer.
+    pub address: String,
+    /// Verification tier of the issuer.
+    pub tier: IssuerTier,
+    /// Per-issuer statistics.
+    pub stats: IssuerStats,
 }
 
 // ─── MultiSigProposal ─────────────────────────────────────────────────────────
@@ -101,6 +155,29 @@ pub struct MultiSigProposal {
     pub finalized: bool,
     /// Unix timestamp after which new co-signs are rejected.
     pub expires_at: u64,
+}
+
+// ─── AttestationRequest ───────────────────────────────────────────────────────
+
+/// An attestation request awaiting issuer action.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AttestationRequest {
+    /// Unique request identifier.
+    pub id: String,
+    /// Address of the subject the attestation is requested for.
+    pub subject: String,
+    /// Address of the issuer that is requested to attest.
+    pub issuer: String,
+    /// Claim type identifier (e.g. `"KYC_PASSED"`).
+    pub claim_type: String,
+    /// Current lifecycle status of the request.
+    pub status: String,
+    /// Unix timestamp (seconds) when the request was created.
+    pub created_at: u64,
+    /// Optional expiration unix timestamp.
+    pub expires_at: Option<u64>,
+    /// Optional requester-supplied metadata string.
+    pub metadata: Option<String>,
 }
 
 // ─── Errors ───────────────────────────────────────────────────────────────────
@@ -158,11 +235,41 @@ pub(crate) struct SimulateResponse {
 pub(crate) struct SimulateResult {
     pub results: Option<Vec<SimulateResultEntry>>,
     pub error: Option<String>,
+    /// Base64-encoded Soroban transaction data (footprint + resource limits).
+    #[serde(rename = "transactionData")]
+    pub transaction_data: Option<String>,
+    /// Minimum resource fee (in stroops) required for the transaction.
+    #[serde(rename = "minResourceFee")]
+    pub min_resource_fee: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct SimulateResultEntry {
     pub xdr: String,
+}
+
+/// Wraps the raw JSON returned by `sendTransaction`.
+#[derive(Debug, Deserialize)]
+pub(crate) struct SendTransactionResponse {
+    pub id: Option<serde_json::Value>,
+    pub hash: Option<String>,
+    pub status: Option<String>,
+    pub error: Option<RpcError>,
+    #[serde(rename = "errorResultXdr")]
+    pub error_result_xdr: Option<String>,
+}
+
+/// Wraps the raw JSON returned by `getTransaction`.
+#[derive(Debug, Deserialize)]
+pub(crate) struct GetTransactionResponse {
+    pub id: Option<serde_json::Value>,
+    pub status: Option<String>,
+    pub ledger: Option<u32>,
+    #[serde(rename = "resultXdr")]
+    pub result_xdr: Option<String>,
+    #[serde(rename = "resultMetaXdr")]
+    pub result_meta_xdr: Option<String>,
+    pub error: Option<RpcError>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -95,6 +95,11 @@ class MultiSigProposal(TypedDict):
     finalized: bool
 
 
+# Multi-signature proposal TTL, in seconds, as returned by the contract's
+# ``get_multisig_ttl`` entrypoint.
+MultiSigTtl = int
+
+
 class AttestationTemplate(TypedDict):
     """Named attestation template owned by an issuer."""
     issuer: str

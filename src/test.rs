@@ -13043,6 +13043,15 @@ fn test_bundle_with_duplicate_claim_types_is_rejected() {
 mod attestation_id_stability_property_tests {
     use super::*;
     use proptest::prelude::*;
+    use soroban_sdk::testutils::EnvTestConfig;
+
+    /// `Env` that does not write a `test_snapshots/` file when dropped. Every
+    /// proptest case creates its own `Env`, so snapshots would be numerous and random.
+    fn env_without_snapshots() -> Env {
+        Env::new_with_config(EnvTestConfig {
+            capture_snapshot_at_drop: false,
+        })
+    }
 
     // Feature: attestation-id-stability, Property 1: Output format invariant
     proptest! {
@@ -13053,7 +13062,7 @@ mod attestation_id_stability_property_tests {
             claim_type_str in "[a-zA-Z_]{1,20}",
             timestamp in 1000u64..1_000_000_000u64,
         ) {
-            let env = Env::default();
+            let env = env_without_snapshots();
             let issuer = Address::from_string(&String::from_str(&env, &hex::encode(&issuer_bytes)));
             let subject = Address::from_string(&String::from_str(&env, &hex::encode(&subject_bytes)));
             let claim_type = String::from_str(&env, &claim_type_str);
@@ -13078,7 +13087,7 @@ mod attestation_id_stability_property_tests {
             source_tx_str in "[0-9a-f]{8}",
             timestamp in 1000u64..1_000_000_000u64,
         ) {
-            let env = Env::default();
+            let env = env_without_snapshots();
             let bridge = Address::from_string(&String::from_str(&env, &hex::encode(&bridge_bytes)));
             let subject = Address::from_string(&String::from_str(&env, &hex::encode(&subject_bytes)));
             let claim_type = String::from_str(&env, &claim_type_str);
@@ -13105,7 +13114,7 @@ mod attestation_id_stability_property_tests {
             claim_type_str in "[a-zA-Z_]{1,20}",
             timestamp in 1000u64..1_000_000_000u64,
         ) {
-            let env = Env::default();
+            let env = env_without_snapshots();
             let issuer = Address::from_string(&String::from_str(&env, &hex::encode(&issuer_bytes)));
             let subject = Address::from_string(&String::from_str(&env, &hex::encode(&subject_bytes)));
             let claim_type = String::from_str(&env, &claim_type_str);
@@ -13128,7 +13137,7 @@ mod attestation_id_stability_property_tests {
             source_tx_str in "[0-9a-f]{8}",
             timestamp in 1000u64..1_000_000_000u64,
         ) {
-            let env = Env::default();
+            let env = env_without_snapshots();
             let bridge = Address::from_string(&String::from_str(&env, &hex::encode(&bridge_bytes)));
             let subject = Address::from_string(&String::from_str(&env, &hex::encode(&subject_bytes)));
             let claim_type = String::from_str(&env, &claim_type_str);
