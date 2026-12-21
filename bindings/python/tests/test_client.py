@@ -283,132 +283,275 @@ class TestClientLifecycle:
         mock_close.assert_called_once_with()
 
 
-# ── Dispute methods ───────────────────────────────────────────────────────────
+# ── Helpers for new method tests ──────────────────────────────────────────────
 
-def _map_retval(entries: dict):
-    """Build a mock SCVal map return value from a {key: SCVal} dict."""
-    mock = MagicMock()
-    mock.type = "SC_VAL_TYPE_MAP"
-    mock.map = [
-        MagicMock(key=MagicMock(sym=k.encode()), val=v) for k, v in entries.items()
-    ]
-    return mock
-
-
-def _dispute_map_retval():
-    """Build a mock SCVal map representing a DisputeRecord."""
+def _scval_str(value: str):
     from stellar_sdk import xdr
-
-    def _sym(s):
-        v = MagicMock()
-        v.type = xdr.SCValType.SC_VAL_TYPE_SYMBOL
-        v.sym = s.encode()
-        return v
-
-    def _u32(n):
-        v = MagicMock()
-        v.type = xdr.SCValType.SC_VAL_TYPE_U32
-        v.u32 = n
-        return v
-
-    def _bool(b):
-        v = MagicMock()
-        v.type = xdr.SCValType.SC_VAL_TYPE_BOOL
-        v.b = b
-        return v
-
-    def _addr(a):
-        v = MagicMock()
-        v.type = xdr.SCValType.SC_VAL_TYPE_ADDRESS
-        v.address = a
-        return v
-
-    return _map_retval({
-        "attestation_id": _u32(7),
-        "subject": _addr(SUBJECT),
-        "claim_type": _sym("KYC_PASSED"),
-        "status": _sym("OPEN"),
-        "disputer": _addr(SUBJECT),
-        "resolved": _bool(False),
-    })
+    return xdr.SCVal(xdr.SCValType.SC_VAL_TYPE_STRING, xdr.SCString(value.encode()))
 
 
-class TestDisputeMethods:
-    def test_dispute_attestation_calls_contract_with_correct_args(self, client):
-        with patch.object(client, "_simulate", return_value=_bool_retval(True)) as mock_sim:
-            client.dispute_attestation(7, SUBJECT, "KYC_PASSED", "fraudulent")
-        mock_sim.assert_called_once()
-        args = mock_sim.call_args[0]
-        assert args[0] == "dispute_attestation"
-        assert args[1].u32 == 7
-        assert args[2].type == client._addr(SUBJECT).type
-        assert args[3].sym == b"KYC_PASSED"
-        assert args[4].sym == b"fraudulent"
+def _scval_u64(value: int):
+    from stellar_sdk import xdr
+    return xdr.SCVal(xdr.SCValType.SC_VAL_TYPE_U64, xdr.Uint64(value))
 
-    def test_dispute_attestation_propagates_error(self, client):
-        with patch.object(client, "_simulate", side_effect=TrustLinkError("Simulation error: dispute failed")):
-            with pytest.raises(TrustLinkError, match="Simulation error"):
-                client.dispute_attestation(7, SUBJECT, "KYC_PASSED", "fraudulent")
 
-    def test_resolve_dispute_calls_contract_with_correct_args(self, client):
-        with patch.object(client, "_simulate", return_value=_bool_retval(True)) as mock_sim:
-            client.resolve_dispute(7, True)
-        mock_sim.assert_called_once()
-        args = mock_sim.call_args[0]
-        assert args[0] == "resolve_dispute"
-        assert args[1].u32 == 7
-        assert args[2].b is True
+def _scval_u32(value: int):
+    from stellar_sdk import xdr
+    return xdr.SCVal(xdr.SCValType.SC_VAL_TYPE_U32, xdr.Uint32(value))
 
-    def test_resolve_dispute_propagates_error(self, client):
-        with patch.object(client, "_simulate", side_effect=TrustLinkError("Simulation error: not authorized")):
-            with pytest.raises(TrustLinkError, match="Simulation error"):
-                client.resolve_dispute(7, False)
 
-    def test_get_dispute_parses_map_into_dispute_record(self, client):
-        from trustlink.types import DisputeRecord
+def _scval_bool(value: bool):
+    from stellar_sdk import xdr
+    return xdr.SCVal(xdr.SCValType.SC_VAL_TYPE_BOOL, xdr.SCBool(value))
 
-        with patch.object(client, "_simulate", return_value=_dispute_map_retval()) as mock_sim:
-            record = client.get_dispute(7)
-        mock_sim.assert_called_once()
-        args = mock_sim.call_args[0]
-        assert args[0] == "get_dispute"
-        assert args[1].u32 == 7
-        assert isinstance(record, DisputeRecord)
-        assert record.attestation_id == 7
-        assert record.claim_type == "KYC_PASSED"
-        assert record.status == "OPEN"
-        assert record.resolved is False
 
-    def test_get_dispute_propagates_error(self, client):
-        with patch.object(client, "_simulate", side_effect=TrustLinkError("Simulation error: not found")):
-            with pytest.raises(TrustLinkError, match="Simulation error"):
-                client.get_dispute(7)
+def _scval_vec(items):
+    from stellar_sdk import xdr
+    return xdr.SCVal(xdr.SCValType.SC_VAL_TYPE_VEC, xdr.SCVec(items))
 
-    def test_has_valid_undisputed_claim_returns_true(self, client):
-        with patch.object(client, "_simulate", return_value=_bool_retval(True)) as mock_sim:
-            result = client.has_valid_undisputed_claim(SUBJECT, "KYC_PASSED")
-        assert result is _bool_retval(True)
-        mock_sim.assert_called_once()
-        args = mock_sim.call_args[0]
-        assert args[0] == "has_valid_undisputed_claim"
-        assert args[1].type == client._addr(SUBJECT).type
-        assert args[2].sym == b"KYC_PASSED"
 
-    def test_has_valid_undisputed_claim_returns_false(self, client):
-        with patch.object(client, "_simulate", return_value=_bool_retval(False)):
-            result = client.has_valid_undisputed_claim(SUBJECT, "KYC_PASSED")
-        assert result is _bool_retval(False)
+def _scval_map(entries):
+    from stellar_sdk import xdr
+    return xdr.SCVal(
+        xdr.SCValType.SC_VAL_TYPE_MAP,
+        xdr.SCMap([xdr.SCMapEntry(k, v) for k, v in entries]),
+    )
 
-    def test_has_valid_undisputed_claim_propagates_error(self, client):
-        with patch.object(client, "_simulate", side_effect=TrustLinkError("Simulation error: rpc down")):
-            with pytest.raises(TrustLinkError, match="Simulation error"):
-                client.has_valid_undisputed_claim(SUBJECT, "KYC_PASSED")
 
-    def test_dispute_methods_exported_from_package(self):
+def _scval_void():
+    from stellar_sdk import xdr
+    return xdr.SCVal(xdr.SCValType.SC_VAL_TYPE_VOID)
+
+
+# ── Bundles (#1903) ───────────────────────────────────────────────────────────
+
+class TestBundleMethods:
+    def test_create_attestation_bundle_invokes_contract(self, client):
+        with patch.object(client, "_invoke", return_value=_scval_u64(7)) as mock_invoke:
+            result = client.create_attestation_bundle(SUBJECT, ["KYC_PASSED", "AML_CLEARED"])
+        assert result == 7
+        assert mock_invoke.call_args[0][0] == "create_attestation_bundle"
+        args = mock_invoke.call_args[0][1:]
+        assert args[0].type == client._addr(SUBJECT).type
+        assert args[1].type == client._vec_str(["KYC_PASSED", "AML_CLEARED"]).type
+
+    def test_create_attestation_bundle_validates_claim_types(self, client):
+        with pytest.raises(TrustLinkError, match="claim_types must be a list"):
+            client.create_attestation_bundle(SUBJECT, "KYC_PASSED")  # type: ignore
+
+    def test_get_bundle_simulates_and_decodes(self, client):
+        bundle_map = _scval_map([
+            (_scval_str("id"), _scval_u64(7)),
+            (_scval_str("subject"), _scval_str(SUBJECT)),
+        ])
+        with patch.object(client, "_simulate", return_value=bundle_map) as mock_sim:
+            result = client.get_bundle(7)
+        assert mock_sim.call_args[0][0] == "get_bundle"
+        assert mock_sim.call_args[0][1].u64 == 7
+        assert result is not None
+
+    def test_get_bundle_attestations_simulates(self, client):
+        vec = _scval_vec([_scval_u64(1), _scval_u64(2)])
+        with patch.object(client, "_simulate", return_value=vec) as mock_sim:
+            result = client.get_bundle_attestations(7)
+        assert mock_sim.call_args[0][0] == "get_bundle_attestations"
+        assert mock_sim.call_args[0][1].u64 == 7
+        assert result == [1, 2]
+
+    def test_is_bundle_valid_returns_bool(self, client):
+        with patch.object(client, "_simulate", return_value=_scval_bool(True)) as mock_sim:
+            result = client.is_bundle_valid(7)
+        assert mock_sim.call_args[0][0] == "is_bundle_valid"
+        assert mock_sim.call_args[0][1].u64 == 7
+        assert result is True
+
+    def test_is_bundle_valid_false(self, client):
+        with patch.object(client, "_simulate", return_value=_scval_bool(False)):
+            assert client.is_bundle_valid(7) is False
+
+    def test_get_issuer_bundles_simulates(self, client):
+        vec = _scval_vec([_scval_u64(3)])
+        with patch.object(client, "_simulate", return_value=vec) as mock_sim:
+            result = client.get_issuer_bundles(SUBJECT)
+        assert mock_sim.call_args[0][0] == "get_issuer_bundles"
+        assert mock_sim.call_args[0][1].type == client._addr(SUBJECT).type
+        assert result == [3]
+
+    def test_get_subject_bundles_simulates(self, client):
+        vec = _scval_vec([_scval_u64(4)])
+        with patch.object(client, "_simulate", return_value=vec) as mock_sim:
+            result = client.get_subject_bundles(SUBJECT)
+        assert mock_sim.call_args[0][0] == "get_subject_bundles"
+        assert mock_sim.call_args[0][1].type == client._addr(SUBJECT).type
+        assert result == [4]
+
+    def test_bundle_methods_exported(self):
         for name in (
-            "dispute_attestation",
-            "resolve_dispute",
-            "get_dispute",
-            "has_valid_undisputed_claim",
+            "create_attestation_bundle",
+            "get_bundle",
+            "get_bundle_attestations",
+            "is_bundle_valid",
+            "get_issuer_bundles",
+            "get_subject_bundles",
+        ):
+            assert callable(getattr(TrustLinkClient, name, None))
+
+
+# ── Endorsements (#1904) ──────────────────────────────────────────────────────
+
+class TestEndorsementMethods:
+    def test_endorse_attestation_invokes_contract(self, client):
+        with patch.object(client, "_invoke", return_value=_scval_void()) as mock_invoke:
+            client.endorse_attestation(SUBJECT, 42)
+        assert mock_invoke.call_args[0][0] == "endorse_attestation"
+        args = mock_invoke.call_args[0][1:]
+        assert args[0].type == client._addr(SUBJECT).type
+        assert args[1].u64 == 42
+
+    def test_get_endorsement_count_returns_int(self, client):
+        with patch.object(client, "_simulate", return_value=_scval_u32(3)) as mock_sim:
+            result = client.get_endorsement_count(42)
+        assert mock_sim.call_args[0][0] == "get_endorsement_count"
+        assert mock_sim.call_args[0][1].u64 == 42
+        assert result == 3
+
+    def test_list_endorsements_by_endorser_simulates(self, client):
+        vec = _scval_vec([])
+        with patch.object(client, "_simulate", return_value=vec) as mock_sim:
+            result = client.list_endorsements_by_endorser(SUBJECT, 0, 10)
+        assert mock_sim.call_args[0][0] == "list_endorsements_by_endorser"
+        args = mock_sim.call_args[0][1:]
+        assert args[0].type == client._addr(SUBJECT).type
+        assert args[1].u32 == 0
+        assert args[2].u32 == 10
+        assert result == []
+
+    def test_endorsement_dataclass_exists(self):
+        from trustlink import Endorsement
+        assert Endorsement is not None
+
+    def test_endorsement_methods_exported(self):
+        for name in (
+            "endorse_attestation",
+            "get_endorsement_count",
+            "list_endorsements_by_endorser",
+        ):
+            assert callable(getattr(TrustLinkClient, name, None))
+
+
+# ── Contract status (#1906) ───────────────────────────────────────────────────
+
+class TestContractStatusMethods:
+    def test_is_paused_returns_bool(self, client):
+        with patch.object(client, "_simulate", return_value=_scval_bool(False)) as mock_sim:
+            result = client.is_paused()
+        assert mock_sim.call_args[0][0] == "is_paused"
+        assert result is False
+
+    def test_is_paused_true(self, client):
+        with patch.object(client, "_simulate", return_value=_scval_bool(True)):
+            assert client.is_paused() is True
+
+    def test_health_check_simulates(self, client):
+        health_map = _scval_map([(_scval_str("paused"), _scval_bool(False))])
+        with patch.object(client, "_simulate", return_value=health_map) as mock_sim:
+            result = client.health_check()
+        assert mock_sim.call_args[0][0] == "health_check"
+        assert result is not None
+
+    def test_get_fee_config_simulates(self, client):
+        fee_map = _scval_map([(_scval_str("base_fee"), _scval_u64(100))])
+        with patch.object(client, "_simulate", return_value=fee_map) as mock_sim:
+            result = client.get_fee_config()
+        assert mock_sim.call_args[0][0] == "get_fee_config"
+        assert result is not None
+
+    def test_get_admin_simulates(self, client):
+        with patch.object(client, "_simulate", return_value=_scval_str(SUBJECT)) as mock_sim:
+            result = client.get_admin()
+        assert mock_sim.call_args[0][0] == "get_admin"
+        assert result == SUBJECT
+
+    def test_status_dataclasses_exist(self):
+        from trustlink import HealthStatus, FeeConfig
+        assert HealthStatus is not None
+        assert FeeConfig is not None
+
+    def test_status_methods_exported(self):
+        for name in ("is_paused", "health_check", "get_fee_config", "get_admin"):
+            assert callable(getattr(TrustLinkClient, name, None))
+
+
+# ── Attestation requests (#1907) ──────────────────────────────────────────────
+
+class TestAttestationRequestMethods:
+    def test_request_attestation_invokes_contract(self, client):
+        with patch.object(client, "_invoke", return_value=_scval_u64(11)) as mock_invoke:
+            result = client.request_attestation(SUBJECT, "KYC_PASSED", SUBJECT)
+        assert result == 11
+        assert mock_invoke.call_args[0][0] == "request_attestation"
+        args = mock_invoke.call_args[0][1:]
+        assert args[0].type == client._addr(SUBJECT).type
+        assert args[1].sym == b"KYC_PASSED"
+
+    def test_fulfill_request_invokes_contract(self, client):
+        with patch.object(client, "_invoke", return_value=_scval_void()) as mock_invoke:
+            client.fulfill_request(11)
+        assert mock_invoke.call_args[0][0] == "fulfill_request"
+        assert mock_invoke.call_args[0][1].u64 == 11
+
+    def test_reject_request_invokes_contract(self, client):
+        with patch.object(client, "_invoke", return_value=_scval_void()) as mock_invoke:
+            client.reject_request(11, "insufficient docs")
+        assert mock_invoke.call_args[0][0] == "reject_request"
+        args = mock_invoke.call_args[0][1:]
+        assert args[0].u64 == 11
+        assert args[1].str == b"insufficient docs"
+
+    def test_cancel_request_invokes_contract(self, client):
+        with patch.object(client, "_invoke", return_value=_scval_void()) as mock_invoke:
+            client.cancel_request(11)
+        assert mock_invoke.call_args[0][0] == "cancel_request"
+        assert mock_invoke.call_args[0][1].u64 == 11
+
+    def test_get_attestation_request_simulates(self, client):
+        req_map = _scval_map([
+            (_scval_str("id"), _scval_u64(11)),
+            (_scval_str("status"), _scval_str("PENDING")),
+        ])
+        with patch.object(client, "_simulate", return_value=req_map) as mock_sim:
+            result = client.get_attestation_request(11)
+        assert mock_sim.call_args[0][0] == "get_attestation_request"
+        assert mock_sim.call_args[0][1].u64 == 11
+        assert result is not None
+
+    def test_get_pending_requests_simulates(self, client):
+        vec = _scval_vec([_scval_u64(11)])
+        with patch.object(client, "_simulate", return_value=vec) as mock_sim:
+            result = client.get_pending_requests()
+        assert mock_sim.call_args[0][0] == "get_pending_requests"
+        assert result == [11]
+
+    def test_get_requests_by_subject_simulates(self, client):
+        vec = _scval_vec([_scval_u64(11)])
+        with patch.object(client, "_simulate", return_value=vec) as mock_sim:
+            result = client.get_requests_by_subject(SUBJECT)
+        assert mock_sim.call_args[0][0] == "get_requests_by_subject"
+        assert mock_sim.call_args[0][1].type == client._addr(SUBJECT).type
+        assert result == [11]
+
+    def test_attestation_request_dataclass_exists(self):
+        from trustlink import AttestationRequest
+        assert AttestationRequest is not None
+
+    def test_request_methods_exported(self):
+        for name in (
+            "request_attestation",
+            "fulfill_request",
+            "reject_request",
+            "cancel_request",
+            "get_attestation_request",
+            "get_pending_requests",
+            "get_requests_by_subject",
         ):
             assert callable(getattr(TrustLinkClient, name, None))

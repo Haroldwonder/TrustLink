@@ -14,14 +14,17 @@ from stellar_sdk import (
 
 from .types import (
     Attestation,
+    AttestationRequest,
     AttestationStatus,
     AttestationTemplate,
     ClaimTypeInfo,
     ContractConfig,
     ContractMetadata,
     Delegation,
-    DisputeRecord,
+    Endorsement,
+    FeeConfig,
     GlobalStats,
+    HealthStatus,
     IssuerStats,
     MultiSigProposal,
     TrustLinkError,
@@ -591,43 +594,269 @@ class TrustLinkClient:
             "is_whitelisted", self._addr(issuer), self._addr(subject)
         )
 
-    def get_dispute(
-        self, dispute_id: str,
+    # ─── Bundle Reads ──────────────────────────────────────────────────────────
+
+    def get_bundle(
+        self, bundle_id: str,
         *, retry_attempts: Optional[int] = None,
-    ) -> DisputeRecord:
-        """Get a dispute record.
+    ) -> Any:
+        """Get an attestation bundle by ID.
 
         Args:
-            dispute_id: Dispute ID
+            bundle_id: Bundle ID
             retry_attempts: Override default retry count for this call.
 
         Returns:
-            DisputeRecord for the dispute
+            Decoded bundle record
         """
         return self._simulate_with_retry(
             retry_attempts,
-            "get_dispute", self._str(dispute_id)
+            "get_bundle", self._str(bundle_id)
         )
 
-    def has_valid_undisputed_claim(
-        self, subject: str, claim_type: str,
+    def get_bundle_attestations(
+        self, bundle_id: str,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[Attestation]:
+        """Get all attestations belonging to a bundle.
+
+        Args:
+            bundle_id: Bundle ID
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            List of attestations in the bundle
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "get_bundle_attestations", self._str(bundle_id)
+        )
+
+    def is_bundle_valid(
+        self, bundle_id: str,
         *, retry_attempts: Optional[int] = None,
     ) -> bool:
-        """Check if subject has a valid claim that is not under dispute.
+        """Check whether a bundle is valid (all members valid).
+
+        Args:
+            bundle_id: Bundle ID
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            True if the bundle is valid
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "is_bundle_valid", self._str(bundle_id)
+        )
+
+    def get_issuer_bundles(
+        self, issuer: str, offset: int = 0, limit: int = 50,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[Any]:
+        """Get bundles created by an issuer.
+
+        Args:
+            issuer: Issuer address
+            offset: Pagination offset
+            limit: Pagination limit
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            List of bundle records
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "get_issuer_bundles",
+            self._addr(issuer),
+            self._u32(offset),
+            self._u32(limit),
+        )
+
+    def get_subject_bundles(
+        self, subject: str, offset: int = 0, limit: int = 50,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[Any]:
+        """Get bundles for a subject.
 
         Args:
             subject: Subject address
-            claim_type: Claim type identifier
+            offset: Pagination offset
+            limit: Pagination limit
             retry_attempts: Override default retry count for this call.
 
         Returns:
-            True if subject has a valid, undisputed claim of the given type
+            List of bundle records
         """
         return self._simulate_with_retry(
             retry_attempts,
-            "has_valid_undisputed_claim",
+            "get_subject_bundles",
             self._addr(subject),
-            self._str(claim_type),
+            self._u32(offset),
+            self._u32(limit),
+        )
+
+    # ─── Endorsement Reads ─────────────────────────────────────────────────────
+
+    def get_endorsement_count(
+        self, attestation_id: str,
+        *, retry_attempts: Optional[int] = None,
+    ) -> int:
+        """Get the number of endorsements for an attestation.
+
+        Args:
+            attestation_id: Attestation ID
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            Endorsement count
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "get_endorsement_count", self._str(attestation_id)
+        )
+
+    def list_endorsements_by_endorser(
+        self, endorser: str, start: int = 0, limit: int = 50,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[Endorsement]:
+        """List endorsements made by an endorser.
+
+        Args:
+            endorser: Endorser address
+            start: Pagination offset
+            limit: Pagination limit
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            List of Endorsement records
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "list_endorsements_by_endorser",
+            self._addr(endorser),
+            self._u32(start),
+            self._u32(limit),
+        )
+
+    # ─── Contract Status Reads ─────────────────────────────────────────────────
+
+    def is_paused(
+        self, *, retry_attempts: Optional[int] = None,
+    ) -> bool:
+        """Check whether the contract is paused.
+
+        Args:
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            True if the contract is paused
+        """
+        return self._simulate_with_retry(retry_attempts, "is_paused")
+
+    def health_check(
+        self, *, retry_attempts: Optional[int] = None,
+    ) -> HealthStatus:
+        """Get contract health status.
+
+        Args:
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            HealthStatus record
+        """
+        return self._simulate_with_retry(retry_attempts, "health_check")
+
+    def get_fee_config(
+        self, *, retry_attempts: Optional[int] = None,
+    ) -> FeeConfig:
+        """Get the contract fee configuration.
+
+        Args:
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            FeeConfig record
+        """
+        return self._simulate_with_retry(retry_attempts, "get_fee_config")
+
+    def get_admin(
+        self, *, retry_attempts: Optional[int] = None,
+    ) -> str:
+        """Get the contract admin address.
+
+        Args:
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            Admin address
+        """
+        return self._simulate_with_retry(retry_attempts, "get_admin")
+
+    # ─── Attestation Request Reads ─────────────────────────────────────────────
+
+    def get_attestation_request(
+        self, request_id: str,
+        *, retry_attempts: Optional[int] = None,
+    ) -> AttestationRequest:
+        """Get an attestation request by ID.
+
+        Args:
+            request_id: Request ID
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            AttestationRequest record
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "get_attestation_request", self._str(request_id)
+        )
+
+    def get_pending_requests(
+        self, issuer: str, offset: int = 0, limit: int = 50,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[AttestationRequest]:
+        """Get pending attestation requests for an issuer.
+
+        Args:
+            issuer: Issuer address
+            offset: Pagination offset
+            limit: Pagination limit
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            List of pending AttestationRequest records
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "get_pending_requests",
+            self._addr(issuer),
+            self._u32(offset),
+            self._u32(limit),
+        )
+
+    def get_requests_by_subject(
+        self, subject: str, offset: int = 0, limit: int = 50,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[AttestationRequest]:
+        """Get attestation requests made by a subject.
+
+        Args:
+            subject: Subject address
+            offset: Pagination offset
+            limit: Pagination limit
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            List of AttestationRequest records
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "get_requests_by_subject",
+            self._addr(subject),
+            self._u32(offset),
+            self._u32(limit),
         )
 
     # ─── Write Operations ──────────────────────────────────────────────────────
@@ -832,48 +1061,147 @@ class TrustLinkClient:
             ),
         )
 
-    def dispute_attestation(
+    def create_attestation_bundle(
         self,
         issuer_secret: str,
-        attestation_id: str,
-        reason: str,
-    ) -> None:
-        """Dispute an attestation.
+        subject: str,
+        claim_types: List[str],
+        expiration: Optional[int] = None,
+        metadata: Optional[str] = None,
+    ) -> str:
+        """Create an attestation bundle.
 
         Args:
-            issuer_secret: Disputing issuer secret key
-            attestation_id: Attestation ID to dispute
-            reason: Reason for the dispute
+            issuer_secret: Issuer secret key
+            subject: Subject address
+            claim_types: List of claim type identifiers
+            expiration: Optional expiration timestamp
+            metadata: Optional metadata
+
+        Returns:
+            Bundle ID
+        """
+        issuer_addr = Keypair.from_secret(issuer_secret).public_key
+        return self._invoke(
+            issuer_secret,
+            "create_attestation_bundle",
+            self._addr(issuer_addr),
+            self._addr(subject),
+            self._vec_str(claim_types),
+            self._opt_u64(expiration),
+            self._opt_str(metadata),
+        )
+
+    def endorse_attestation(
+        self, endorser_secret: str, attestation_id: str,
+    ) -> None:
+        """Endorse an attestation.
+
+        Args:
+            endorser_secret: Endorser secret key
+            attestation_id: Attestation ID to endorse
+        """
+        endorser_addr = Keypair.from_secret(endorser_secret).public_key
+        self._invoke(
+            endorser_secret,
+            "endorse_attestation",
+            self._addr(endorser_addr),
+            self._str(attestation_id),
+        )
+
+    def request_attestation(
+        self,
+        subject_secret: str,
+        issuer: str,
+        claim_type: str,
+        expires_at: int,
+    ) -> str:
+        """Request an attestation from an issuer.
+
+        Args:
+            subject_secret: Subject secret key
+            issuer: Issuer address
+            claim_type: Claim type identifier
+            expires_at: Expiration timestamp for the request
+
+        Returns:
+            Request ID
+        """
+        subject_addr = Keypair.from_secret(subject_secret).public_key
+        return self._invoke(
+            subject_secret,
+            "request_attestation",
+            self._addr(subject_addr),
+            self._addr(issuer),
+            self._str(claim_type),
+            self._u64(expires_at),
+        )
+
+    def fulfill_request(
+        self,
+        issuer_secret: str,
+        request_id: str,
+        claim_type: str,
+        expiration: Optional[int] = None,
+        metadata: Optional[str] = None,
+    ) -> None:
+        """Fulfill a pending attestation request.
+
+        Args:
+            issuer_secret: Issuer secret key
+            request_id: Request ID
+            claim_type: Claim type identifier
+            expiration: Optional expiration timestamp
+            metadata: Optional metadata
         """
         issuer_addr = Keypair.from_secret(issuer_secret).public_key
         self._invoke(
             issuer_secret,
-            "dispute_attestation",
+            "fulfill_request",
             self._addr(issuer_addr),
-            self._str(attestation_id),
+            self._str(request_id),
+            self._str(claim_type),
+            self._opt_u64(expiration),
+            self._opt_str(metadata),
+        )
+
+    def reject_request(
+        self,
+        issuer_secret: str,
+        request_id: str,
+        reason: str,
+    ) -> None:
+        """Reject a pending attestation request.
+
+        Args:
+            issuer_secret: Issuer secret key
+            request_id: Request ID
+            reason: Rejection reason
+        """
+        issuer_addr = Keypair.from_secret(issuer_secret).public_key
+        self._invoke(
+            issuer_secret,
+            "reject_request",
+            self._addr(issuer_addr),
+            self._str(request_id),
             self._str(reason),
         )
 
-    def resolve_dispute(
-        self,
-        admin_secret: str,
-        dispute_id: str,
-        resolution: str,
+    def cancel_request(
+        self, subject_secret: str, request_id: str,
     ) -> None:
-        """Resolve a dispute (admin only).
+        """Cancel a pending attestation request.
 
         Args:
-            admin_secret: Admin secret key
-            dispute_id: Dispute ID to resolve
-            resolution: Resolution description
+            subject_secret: Subject secret key
+            request_id: Request ID
         """
-        admin_addr = Keypair.from_secret(admin_secret).public_key
+        subject_addr = Keypair.from_secret(subject_secret).public_key
         self._invoke(
-            admin_secret,
-            "resolve_dispute",
-            self._addr(admin_addr),
-            self._str(dispute_id),
-            self._str(resolution),
+            subject_secret,
+            "cancel_request",
+            self._addr(subject_addr),
+            self._str(request_id),
         )
 
     # ─── Internal Helpers ──────────────────────────────────────────────────────

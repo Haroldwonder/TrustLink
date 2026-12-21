@@ -61,6 +61,34 @@ class AttestationBundle(TypedDict):
     all_valid: bool
 
 
+class Endorsement(TypedDict):
+    """Endorsement record for an attestation."""
+    id: str
+    attestation_id: str
+    endorser: str
+    timestamp: int
+    revoked: bool
+
+
+class HealthStatus(TypedDict):
+    """Contract health status snapshot."""
+    healthy: bool
+    paused: bool
+    initialized: bool
+    total_attestations: int
+    total_issuers: int
+
+
+class FeeConfig(TypedDict):
+    """Contract fee configuration."""
+    base_fee: int
+    bundle_fee: int
+    endorsement_fee: int
+    request_fee: int
+    fee_recipient: Optional[str]
+    fee_enabled: bool
+
+
 class ClaimTypeInfo(TypedDict):
     """Claim type registry entry."""
     claim_type: str
