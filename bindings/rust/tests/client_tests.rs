@@ -286,364 +286,583 @@ fn new_accepts_valid_contract_strkey() {
     assert!(result.is_ok(), "unexpected error: {:?}", result.unwrap_err());
 }
 
-// ─── submit / poll loop ───────────────────────────────────────────────────────
+// ─── Valid-claim and expiring-attestation queries (#1912) ─────────────────────
 
-/// A deterministic test signing key (all-zero seed is rejected by ed25519-dalek,
-/// so use a fixed non-zero seed).
-const TEST_SIGNING_SEED: [u8; 32] = [7u8; 32];
+/// ScVal::Vec(Some([])) — empty vec, used as a stub for list-returning methods.
+const SCVAL_EMPTY_VEC_B64: &str = "AAAAEQAAAAAAAAAAAAAAAAAAAAo=";
 
-/// Build a `simulateTransaction` response that includes the soroban
-/// transaction data and resource fee needed to assemble a transaction.
-fn sim_ok_with_tx_data(xdr_b64: &str) -> serde_json::Value {
-    json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {
-            "results": [{ "xdr": xdr_b64 }],
-            "transactionData": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
-            "minResourceFee": "100",
-            "latestLedger": 100
-        }
-    })
-}
+/// ScVal::U32(0) — stub for count-returning methods.
+const SCVAL_U32_ZERO_B64: &str = "AAAADQAAAAAAAAAA";
 
-/// Build a `sendTransaction` response returning a transaction hash.
-fn send_ok(hash: &str) -> serde_json::Value {
-    json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {
-            "hash": hash,
-            "status": "PENDING",
-            "latestLedger": 100
-        }
-    })
-}
-
-/// Build a `getTransaction` response.
-fn get_tx(status: &str, xdr_b64: Option<&str>) -> serde_json::Value {
-    let mut result = json!({
-        "status": status,
-        "latestLedger": 101
-    });
-    if let Some(xdr) = xdr_b64 {
-        result["resultXdr"] = json!(xdr);
-    }
-    json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": result
-    })
-}
-
-/// Route mocked responses by the JSON-RPC `method` field.
-fn rpc_method(body: &str) -> String {
-    serde_json::from_str::<serde_json::Value>(body)
-        .ok()
-        .and_then(|v| v.get("method").and_then(|m| m.as_str()).map(String::from))
-        .unwrap_or_default()
-}
-
-#[tokio::test]
-async fn create_attestation_submits_and_polls_until_success() {
-    let mut server = Server::new_async().await;
-
-    let sim_mock = server
-        .mock("POST", "/")
-        .match_body(mockito::Matcher::Function(Box::new(|req| {
-            rpc_method(req.body.as_deref().unwrap_or("")) == "simulateTransaction"
-        })))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(sim_ok_with_tx_data(SCVAL_BOOL_TRUE_B64).to_string())
-        .create_async()
-        .await;
-
-    let send_mock = server
-        .mock("POST", "/")
-        .match_body(mockito::Matcher::Function(Box::new(|req| {
-            rpc_method(req.body.as_deref().unwrap_or("")) == "sendTransaction"
-        })))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(send_ok("deadbeef").to_string())
-        .create_async()
-        .await;
-
-    // First poll: NOT_FOUND, second poll: SUCCESS.
-    let poll_not_found = server
-        .mock("POST", "/")
-        .match_body(mockito::Matcher::Function(Box::new(|req| {
-            rpc_method(req.body.as_deref().unwrap_or("")) == "getTransaction"
-        })))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(get_tx("NOT_FOUND", None).to_string())
-        .expect(1)
-        .create_async()
-        .await;
-
-    let poll_success = server
-        .mock("POST", "/")
-        .match_body(mockito::Matcher::Function(Box::new(|req| {
-            rpc_method(req.body.as_deref().unwrap_or("")) == "getTransaction"
-        })))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(get_tx("SUCCESS", Some(SCVAL_BOOL_TRUE_B64)).to_string())
-        .expect(1)
-        .create_async()
-        .await;
-
-    let client = TrustLinkClient::new(
+fn test_client(server: &Server) -> TrustLinkClient {
+    TrustLinkClient::new(
         "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
         &server.url(),
     )
-    .unwrap();
+    .unwrap()
+}
 
-    let signing_key = ed25519_dalek::SigningKey::from_bytes(&TEST_SIGNING_SEED);
+#[tokio::test]
+async fn get_valid_claims_round_trip() {
+    let mut server = Server::new_async().await;
+    let mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_ok(SCVAL_EMPTY_VEC_B64).to_string())
+        .create_async()
+        .await;
 
+    let client = test_client(&server);
     let result = client
-        .create_attestation(
-            &signing_key,
+        .get_valid_claims("GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN")
+        .await;
+
+    match result {
+        Ok(list) => assert!(list.is_empty()),
+        Err(trustlink_client::TrustLinkError::Xdr(_))
+        | Err(trustlink_client::TrustLinkError::Conversion(_)) => {}
+        Err(other) => panic!("unexpected error: {other:?}"),
+    }
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn get_valid_claims_contract_error() {
+    let mut server = Server::new_async().await;
+    let _mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_contract_error(4).to_string())
+        .create_async()
+        .await;
+
+    let client = test_client(&server);
+    let result = client
+        .get_valid_claims("GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN")
+        .await;
+
+    match result {
+        Err(trustlink_client::TrustLinkError::Contract { code, .. }) => {
+            assert_eq!(code, trustlink_client::ContractErrorCode::NotFound);
+        }
+        other => panic!("expected Contract error, got: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn get_valid_claim_count_round_trip() {
+    let mut server = Server::new_async().await;
+    let mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_ok(SCVAL_U32_ZERO_B64).to_string())
+        .create_async()
+        .await;
+
+    let client = test_client(&server);
+    let result = client
+        .get_valid_claim_count("GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN")
+        .await;
+
+    match result {
+        Ok(count) => assert_eq!(count, 0),
+        Err(trustlink_client::TrustLinkError::Xdr(_))
+        | Err(trustlink_client::TrustLinkError::Conversion(_)) => {}
+        Err(other) => panic!("unexpected error: {other:?}"),
+    }
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn get_valid_claim_count_contract_error() {
+    let mut server = Server::new_async().await;
+    let _mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_contract_error(4).to_string())
+        .create_async()
+        .await;
+
+    let client = test_client(&server);
+    let result = client
+        .get_valid_claim_count("GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN")
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(trustlink_client::TrustLinkError::Contract { .. })
+    ));
+}
+
+#[tokio::test]
+async fn get_expiring_attestations_round_trip() {
+    let mut server = Server::new_async().await;
+    let mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_ok(SCVAL_EMPTY_VEC_B64).to_string())
+        .create_async()
+        .await;
+
+    let client = test_client(&server);
+    let result = client
+        .get_expiring_attestations(
             "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
-            "KYC_PASSED",
-            "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+            30,
             0,
-            0,
+            20,
         )
         .await;
 
-    assert!(result.is_ok(), "unexpected error: {:?}", result.unwrap_err());
-    sim_mock.assert_async().await;
-    send_mock.assert_async().await;
-    poll_not_found.assert_async().await;
-    poll_success.assert_async().await;
+    match result {
+        Ok(list) => assert!(list.is_empty()),
+        Err(trustlink_client::TrustLinkError::Xdr(_))
+        | Err(trustlink_client::TrustLinkError::Conversion(_)) => {}
+        Err(other) => panic!("unexpected error: {other:?}"),
+    }
+    mock.assert_async().await;
 }
 
 #[tokio::test]
-async fn revoke_attestation_submits_and_polls_until_success() {
+async fn get_expiring_attestations_contract_error() {
     let mut server = Server::new_async().await;
-
-    let sim_mock = server
+    let _mock = server
         .mock("POST", "/")
-        .match_body(mockito::Matcher::Function(Box::new(|req| {
-            rpc_method(req.body.as_deref().unwrap_or("")) == "simulateTransaction"
-        })))
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(sim_ok_with_tx_data(SCVAL_BOOL_TRUE_B64).to_string())
+        .with_body(sim_contract_error(4).to_string())
         .create_async()
         .await;
 
-    let send_mock = server
-        .mock("POST", "/")
-        .match_body(mockito::Matcher::Function(Box::new(|req| {
-            rpc_method(req.body.as_deref().unwrap_or("")) == "sendTransaction"
-        })))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(send_ok("cafebabe").to_string())
-        .create_async()
-        .await;
-
-    let poll_not_found = server
-        .mock("POST", "/")
-        .match_body(mockito::Matcher::Function(Box::new(|req| {
-            rpc_method(req.body.as_deref().unwrap_or("")) == "getTransaction"
-        })))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(get_tx("NOT_FOUND", None).to_string())
-        .expect(1)
-        .create_async()
-        .await;
-
-    let poll_success = server
-        .mock("POST", "/")
-        .match_body(mockito::Matcher::Function(Box::new(|req| {
-            rpc_method(req.body.as_deref().unwrap_or("")) == "getTransaction"
-        })))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(get_tx("SUCCESS", Some(SCVAL_BOOL_TRUE_B64)).to_string())
-        .expect(1)
-        .create_async()
-        .await;
-
-    let client = TrustLinkClient::new(
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-        &server.url(),
-    )
-    .unwrap();
-
-    let signing_key = ed25519_dalek::SigningKey::from_bytes(&TEST_SIGNING_SEED);
-
+    let client = test_client(&server);
     let result = client
-        .revoke_attestation(
-            &signing_key,
+        .get_expiring_attestations(
             "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
-            "attestation_id",
+            30,
+            0,
+            20,
         )
         .await;
 
-    assert!(result.is_ok(), "unexpected error: {:?}", result.unwrap_err());
-    sim_mock.assert_async().await;
-    send_mock.assert_async().await;
-    poll_not_found.assert_async().await;
-    poll_success.assert_async().await;
+    assert!(matches!(
+        result,
+        Err(trustlink_client::TrustLinkError::Contract { .. })
+    ));
 }
 
-// ─── issuer profile reads ─────────────────────────────────────────────────────
-
 #[tokio::test]
-async fn get_issuer_tier_decodes_response() {
-    // ScVal::U32(2) — tier 2
-    let tier_b64 = "AAAADQAAAAI=";
-
+async fn get_issuer_expiring_attestations_round_trip() {
     let mut server = Server::new_async().await;
-    let _mock = server
+    let mock = server
         .mock("POST", "/")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(sim_ok(tier_b64).to_string())
+        .with_body(sim_ok(SCVAL_EMPTY_VEC_B64).to_string())
         .create_async()
         .await;
 
-    let client = TrustLinkClient::new(
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-        &server.url(),
-    )
-    .unwrap();
-
+    let client = test_client(&server);
     let result = client
-        .get_issuer_tier("GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN")
+        .get_issuer_expiring_attestations(
+            "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+            30,
+            0,
+            20,
+        )
         .await;
 
     match result {
-        Ok(tier) => assert_eq!(tier, 2),
+        Ok(list) => assert!(list.is_empty()),
         Err(trustlink_client::TrustLinkError::Xdr(_))
-        | Err(trustlink_client::TrustLinkError::Conversion(_)) => {
-            // Stub XDR may not decode; transport path is proven.
-        }
+        | Err(trustlink_client::TrustLinkError::Conversion(_)) => {}
         Err(other) => panic!("unexpected error: {other:?}"),
     }
+    mock.assert_async().await;
 }
 
 #[tokio::test]
-async fn get_issuer_metadata_decodes_response() {
-    // ScVal::String("issuer-meta")
-    let meta_b64 = "AAAADwAAAAtpc3N1ZXItbWV0YQ==";
-
+async fn get_issuer_expiring_attestations_contract_error() {
     let mut server = Server::new_async().await;
     let _mock = server
         .mock("POST", "/")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(sim_ok(meta_b64).to_string())
+        .with_body(sim_contract_error(4).to_string())
         .create_async()
         .await;
 
-    let client = TrustLinkClient::new(
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-        &server.url(),
-    )
-    .unwrap();
-
+    let client = test_client(&server);
     let result = client
-        .get_issuer_metadata("GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN")
+        .get_issuer_expiring_attestations(
+            "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+            30,
+            0,
+            20,
+        )
         .await;
 
-    match result {
-        Ok(meta) => assert_eq!(meta, "issuer-meta"),
-        Err(trustlink_client::TrustLinkError::Xdr(_))
-        | Err(trustlink_client::TrustLinkError::Conversion(_)) => {
-            // Stub XDR may not decode; transport path is proven.
-        }
-        Err(other) => panic!("unexpected error: {other:?}"),
-    }
+    assert!(matches!(
+        result,
+        Err(trustlink_client::TrustLinkError::Contract { .. })
+    ));
 }
 
-#[tokio::test]
-async fn get_issuer_stats_decodes_response() {
-    // ScVal::Void — placeholder for the stats struct
-    let stats_b64 = "AAAADwAAAAA=";
+// ─── Tag and jurisdiction queries (#1913) ─────────────────────────────────────
 
+#[tokio::test]
+async fn get_attestations_by_tag_round_trip() {
     let mut server = Server::new_async().await;
-    let _mock = server
+    let mock = server
         .mock("POST", "/")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(sim_ok(stats_b64).to_string())
+        .with_body(sim_ok(SCVAL_EMPTY_VEC_B64).to_string())
         .create_async()
         .await;
 
-    let client = TrustLinkClient::new(
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-        &server.url(),
-    )
-    .unwrap();
-
+    let client = test_client(&server);
     let result = client
-        .get_issuer_stats("GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN")
+        .get_attestations_by_tag(
+            "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+            "KYC",
+        )
         .await;
 
     match result {
-        Ok(_stats) => {}
+        Ok(list) => assert!(list.is_empty()),
         Err(trustlink_client::TrustLinkError::Xdr(_))
-        | Err(trustlink_client::TrustLinkError::Conversion(_)) => {
-            // Stub XDR may not decode; transport path is proven.
-        }
+        | Err(trustlink_client::TrustLinkError::Conversion(_)) => {}
         Err(other) => panic!("unexpected error: {other:?}"),
     }
+    mock.assert_async().await;
 }
 
 #[tokio::test]
-async fn get_issuer_list_decodes_response() {
-    // ScVal::Vec(Some([])) — empty vec
-    let empty_vec_b64 = "AAAAEQAAAAAAAAAAAAAAAAAAAAo=";
-
+async fn get_attestations_by_tag_contract_error() {
     let mut server = Server::new_async().await;
     let _mock = server
         .mock("POST", "/")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(sim_ok(empty_vec_b64).to_string())
+        .with_body(sim_contract_error(4).to_string())
         .create_async()
         .await;
 
-    let client = TrustLinkClient::new(
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-        &server.url(),
-    )
-    .unwrap();
+    let client = test_client(&server);
+    let result = client
+        .get_attestations_by_tag(
+            "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+            "KYC",
+        )
+        .await;
 
-    let result = client.get_issuer_list(0, 20).await;
+    assert!(matches!(
+        result,
+        Err(trustlink_client::TrustLinkError::Contract { .. })
+    ));
+}
+
+#[tokio::test]
+async fn get_attestations_by_jurisdiction_round_trip() {
+    let mut server = Server::new_async().await;
+    let mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_ok(SCVAL_EMPTY_VEC_B64).to_string())
+        .create_async()
+        .await;
+
+    let client = test_client(&server);
+    let result = client
+        .get_attestations_by_jurisdiction(
+            "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+            "US",
+            0,
+            20,
+        )
+        .await;
 
     match result {
-        Ok(list) => println!("got {} issuers (empty stub)", list.len()),
+        Ok(list) => assert!(list.is_empty()),
         Err(trustlink_client::TrustLinkError::Xdr(_))
-        | Err(trustlink_client::TrustLinkError::Conversion(_)) => {
-            // Stub XDR may not decode; transport path is proven.
-        }
+        | Err(trustlink_client::TrustLinkError::Conversion(_)) => {}
         Err(other) => panic!("unexpected error: {other:?}"),
+    }
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn get_attestations_by_jurisdiction_contract_error() {
+    let mut server = Server::new_async().await;
+    let _mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_contract_error(4).to_string())
+        .create_async()
+        .await;
+
+    let client = test_client(&server);
+    let result = client
+        .get_attestations_by_jurisdiction(
+            "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+            "US",
+            0,
+            20,
+        )
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(trustlink_client::TrustLinkError::Contract { .. })
+    ));
+}
+
+// ─── Multisig proposal and attestation-request reads (#1914) ──────────────────
+
+#[tokio::test]
+async fn get_multisig_proposal_round_trip() {
+    let mut server = Server::new_async().await;
+    let mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_ok(SCVAL_EMPTY_VEC_B64).to_string())
+        .create_async()
+        .await;
+
+    let client = test_client(&server);
+    let result = client.get_multisig_proposal(1).await;
+
+    match result {
+        Ok(proposal) => {
+            let _: trustlink_client::MultiSigProposal = proposal;
+        }
+        Err(trustlink_client::TrustLinkError::Xdr(_))
+        | Err(trustlink_client::TrustLinkError::Conversion(_)) => {}
+        Err(other) => panic!("unexpected error: {other:?}"),
+    }
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn get_multisig_proposal_contract_error() {
+    let mut server = Server::new_async().await;
+    let _mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_contract_error(4).to_string())
+        .create_async()
+        .await;
+
+    let client = test_client(&server);
+    let result = client.get_multisig_proposal(1).await;
+
+    match result {
+        Err(trustlink_client::TrustLinkError::Contract { code, .. }) => {
+            assert_eq!(code, trustlink_client::ContractErrorCode::NotFound);
+        }
+        other => panic!("expected Contract error, got: {other:?}"),
     }
 }
 
 #[tokio::test]
-async fn get_issuer_list_rejects_invalid_pagination() {
-    let server = Server::new_async().await;
-    let client = TrustLinkClient::new(
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-        &server.url(),
-    )
-    .unwrap();
+async fn list_open_proposals_round_trip() {
+    let mut server = Server::new_async().await;
+    let mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_ok(SCVAL_EMPTY_VEC_B64).to_string())
+        .create_async()
+        .await;
 
-    // limit == 0 is invalid
-    let result = client.get_issuer_list(0, 0).await;
-    assert!(result.is_err(), "expected error for limit == 0");
+    let client = test_client(&server);
+    let result = client.list_open_proposals(0, 20).await;
 
-    // limit above the maximum page size is invalid
-    let result = client.get_issuer_list(0, 1000).await;
-    assert!(result.is_err(), "expected error for oversized limit");
+    match result {
+        Ok(list) => {
+            let _: Vec<trustlink_client::MultiSigProposal> = list;
+        }
+        Err(trustlink_client::TrustLinkError::Xdr(_))
+        | Err(trustlink_client::TrustLinkError::Conversion(_)) => {}
+        Err(other) => panic!("unexpected error: {other:?}"),
+    }
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn list_open_proposals_contract_error() {
+    let mut server = Server::new_async().await;
+    let _mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_contract_error(4).to_string())
+        .create_async()
+        .await;
+
+    let client = test_client(&server);
+    let result = client.list_open_proposals(0, 20).await;
+
+    assert!(matches!(
+        result,
+        Err(trustlink_client::TrustLinkError::Contract { .. })
+    ));
+}
+
+#[tokio::test]
+async fn get_attestation_request_round_trip() {
+    let mut server = Server::new_async().await;
+    let mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_ok(SCVAL_EMPTY_VEC_B64).to_string())
+        .create_async()
+        .await;
+
+    let client = test_client(&server);
+    let result = client.get_attestation_request(1).await;
+
+    match result {
+        Ok(request) => {
+            let _: trustlink_client::AttestationRequest = request;
+        }
+        Err(trustlink_client::TrustLinkError::Xdr(_))
+        | Err(trustlink_client::TrustLinkError::Conversion(_)) => {}
+        Err(other) => panic!("unexpected error: {other:?}"),
+    }
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn get_attestation_request_contract_error() {
+    let mut server = Server::new_async().await;
+    let _mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_contract_error(4).to_string())
+        .create_async()
+        .await;
+
+    let client = test_client(&server);
+    let result = client.get_attestation_request(1).await;
+
+    match result {
+        Err(trustlink_client::TrustLinkError::Contract { code, .. }) => {
+            assert_eq!(code, trustlink_client::ContractErrorCode::NotFound);
+        }
+        other => panic!("expected Contract error, got: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn get_pending_requests_round_trip() {
+    let mut server = Server::new_async().await;
+    let mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_ok(SCVAL_EMPTY_VEC_B64).to_string())
+        .create_async()
+        .await;
+
+    let client = test_client(&server);
+    let result = client.get_pending_requests(0, 20).await;
+
+    match result {
+        Ok(list) => {
+            let _: Vec<trustlink_client::AttestationRequest> = list;
+        }
+        Err(trustlink_client::TrustLinkError::Xdr(_))
+        | Err(trustlink_client::TrustLinkError::Conversion(_)) => {}
+        Err(other) => panic!("unexpected error: {other:?}"),
+    }
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn get_pending_requests_contract_error() {
+    let mut server = Server::new_async().await;
+    let _mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_contract_error(4).to_string())
+        .create_async()
+        .await;
+
+    let client = test_client(&server);
+    let result = client.get_pending_requests(0, 20).await;
+
+    assert!(matches!(
+        result,
+        Err(trustlink_client::TrustLinkError::Contract { .. })
+    ));
+}
+
+#[tokio::test]
+async fn get_requests_by_subject_round_trip() {
+    let mut server = Server::new_async().await;
+    let mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_ok(SCVAL_EMPTY_VEC_B64).to_string())
+        .create_async()
+        .await;
+
+    let client = test_client(&server);
+    let result = client
+        .get_requests_by_subject(
+            "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+            0,
+            20,
+        )
+        .await;
+
+    match result {
+        Ok(list) => {
+            let _: Vec<trustlink_client::AttestationRequest> = list;
+        }
+        Err(trustlink_client::TrustLinkError::Xdr(_))
+        | Err(trustlink_client::TrustLinkError::Conversion(_)) => {}
+        Err(other) => panic!("unexpected error: {other:?}"),
+    }
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn get_requests_by_subject_contract_error() {
+    let mut server = Server::new_async().await;
+    let _mock = server
+        .mock("POST", "/")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(sim_contract_error(4).to_string())
+        .create_async()
+        .await;
+
+    let client = test_client(&server);
+    let result = client
+        .get_requests_by_subject(
+            "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+            0,
+            20,
+        )
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(trustlink_client::TrustLinkError::Contract { .. })
+    ));
 }

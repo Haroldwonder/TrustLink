@@ -157,6 +157,29 @@ pub struct MultiSigProposal {
     pub expires_at: u64,
 }
 
+// ─── AttestationRequest ───────────────────────────────────────────────────────
+
+/// An attestation request awaiting issuer action.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AttestationRequest {
+    /// Unique request identifier.
+    pub id: String,
+    /// Address of the subject the attestation is requested for.
+    pub subject: String,
+    /// Address of the issuer that is requested to attest.
+    pub issuer: String,
+    /// Claim type identifier (e.g. `"KYC_PASSED"`).
+    pub claim_type: String,
+    /// Current lifecycle status of the request.
+    pub status: String,
+    /// Unix timestamp (seconds) when the request was created.
+    pub created_at: u64,
+    /// Optional expiration unix timestamp.
+    pub expires_at: Option<u64>,
+    /// Optional requester-supplied metadata string.
+    pub metadata: Option<String>,
+}
+
 // ─── Errors ───────────────────────────────────────────────────────────────────
 
 // `ContractErrorCode` is generated from `src/errors.rs` so the binding cannot

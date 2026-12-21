@@ -33,13 +33,14 @@ use stellar_strkey::contract::Contract as ContractStrkey;
 
 use crate::rpc::RpcClient;
 use crate::types::{
-    Attestation, AttestationStatus, GlobalStats, IssuerList, IssuerMetadata, IssuerStats,
-    IssuerTier, Result, SigningKey, TrustLinkError,
+    Attestation, AttestationRequest, AttestationStatus, GlobalStats, MultiSigProposal, Result,
+    TrustLinkError,
 };
 use crate::xdr::{
-    scval_address, scval_symbol, scval_to_attestation, scval_to_attestation_vec, scval_to_bool,
-    scval_to_issuer_list, scval_to_issuer_metadata, scval_to_issuer_stats, scval_to_issuer_tier,
-    scval_to_status, scval_u32, scval_vec_symbol,
+    scval_address, scval_symbol, scval_to_attestation, scval_to_attestation_request,
+    scval_to_attestation_request_vec, scval_to_attestation_vec, scval_to_bool,
+    scval_to_multisig_proposal, scval_to_multisig_proposal_vec, scval_to_status, scval_to_u32,
+    scval_u32, scval_vec_symbol,
 };
 
 // ─── Well-known network passphrases ───────────────────────────────────────────
@@ -239,6 +240,329 @@ impl TrustLinkClient {
             .simulate(&self.contract_id_hex, "get_issuer_attestations", args)
             .await?;
         scval_to_attestation_vec(&val)
+    }
+
+    /// Return all currently valid (non-revoked, non-expired) attestations held
+    /// by `subject`.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// # use trustlink_client::{TrustLinkClient, Networks};
+    /// # #[tokio::main] async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = TrustLinkClient::new("C...", Networks::TESTNET)?;
+    /// let claims = client.get_valid_claims("GSUBJECT...").await?;
+    /// println!("{} valid claims", claims.len());
+    /// # Ok(()) }
+    /// ```
+    pub async fn get_valid_claims(&self, subject: &str) -> Result<Vec<Attestation>> {
+        let args = vec![scval_address(subject)?];
+        let val = self
+            .rpc
+            .simulate(&self.contract_id_hex, "get_valid_claims", args)
+            .await?;
+        scval_to_attestation_vec(&val)
+    }
+
+    /// Return the number of currently valid attestations held by `subject`.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// # use trustlink_client::{TrustLinkClient, Networks};
+    /// # #[tokio::main] async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = TrustLinkClient::new("C...", Networks::TESTNET)?;
+    /// let count = client.get_valid_claim_count("GSUBJECT...").await?;
+    /// println!("{count} valid claims");
+    /// # Ok(()) }
+    /// ```
+    pub async fn get_valid_claim_count(&self, subject: &str) -> Result<u32> {
+        let args = vec![scval_address(subject)?];
+        let val = self
+            .rpc
+            .simulate(&self.contract_id_hex, "get_valid_claim_count", args)
+            .await?;
+        scval_to_u32(&val)
+    }
+
+    /// Return a paginated list of attestations held by `subject` that expire
+    /// within `within_days` days.
+    ///
+    /// - `start` — zero-based start index.
+    /// - `limit` — maximum number of results to return.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// # use trustlink_client::{TrustLinkClient, Networks};
+    /// # #[tokio::main] async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = TrustLinkClient::new("C...", Networks::TESTNET)?;
+    /// let expiring = client
+    ///     .get_expiring_attestations("GSUBJECT...", 30, 0, 20)
+    ///     .await?;
+    /// println!("{} attestations expiring soon", expiring.len());
+    /// # Ok(()) }
+    /// ```
+    pub async fn get_expiring_attestations(
+        &self,
+        subject: &str,
+        within_days: u32,
+        start: u32,
+        limit: u32,
+    ) -> Result<Vec<Attestation>> {
+        let args = vec![
+            scval_address(subject)?,
+            scval_u32(within_days),
+            scval_u32(start),
+            scval_u32(limit),
+        ];
+        let val = self
+            .rpc
+            .simulate(&self.contract_id_hex, "get_expiring_attestations", args)
+            .await?;
+        scval_to_attestation_vec(&val)
+    }
+
+    /// Return a paginated list of attestations issued by `issuer` that expire
+    /// within `within_days` days.
+    ///
+    /// - `start` — zero-based start index.
+    /// - `limit` — maximum number of results to return.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// # use trustlink_client::{TrustLinkClient, Networks};
+    /// # #[tokio::main] async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = TrustLinkClient::new("C...", Networks::TESTNET)?;
+    /// let expiring = client
+    ///     .get_issuer_expiring_attestations("GISSUER...", 30, 0, 20)
+    ///     .await?;
+    /// println!("{} attestations expiring soon", expiring.len());
+    /// # Ok(()) }
+    /// ```
+    pub async fn get_issuer_expiring_attestations(
+        &self,
+        issuer: &str,
+        within_days: u32,
+        start: u32,
+        limit: u32,
+    ) -> Result<Vec<Attestation>> {
+        let args = vec![
+            scval_address(issuer)?,
+            scval_u32(within_days),
+            scval_u32(start),
+            scval_u32(limit),
+        ];
+        let val = self
+            .rpc
+            .simulate(
+                &self.contract_id_hex,
+                "get_issuer_expiring_attestations",
+                args,
+            )
+            .await?;
+        scval_to_attestation_vec(&val)
+    }
+
+    /// Return all attestations held by `subject` that carry the given `tag`.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// # use trustlink_client::{TrustLinkClient, Networks};
+    /// # #[tokio::main] async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = TrustLinkClient::new("C...", Networks::TESTNET)?;
+    /// let tagged = client
+    ///     .get_attestations_by_tag("GSUBJECT...", "DEFI")
+    ///     .await?;
+    /// println!("{} tagged attestations", tagged.len());
+    /// # Ok(()) }
+    /// ```
+    pub async fn get_attestations_by_tag(
+        &self,
+        subject: &str,
+        tag: &str,
+    ) -> Result<Vec<Attestation>> {
+        let args = vec![scval_address(subject)?, scval_symbol(tag)];
+        let val = self
+            .rpc
+            .simulate(&self.contract_id_hex, "get_attestations_by_tag", args)
+            .await?;
+        scval_to_attestation_vec(&val)
+    }
+
+    /// Return a paginated list of attestations held by `subject` that carry the
+    /// given `jurisdiction`.
+    ///
+    /// - `start` — zero-based start index.
+    /// - `limit` — maximum number of results to return.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// # use trustlink_client::{TrustLinkClient, Networks};
+    /// # #[tokio::main] async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = TrustLinkClient::new("C...", Networks::TESTNET)?;
+    /// let attestations = client
+    ///     .get_attestations_by_jurisdiction("GSUBJECT...", "US", 0, 20)
+    ///     .await?;
+    /// println!("{} attestations", attestations.len());
+    /// # Ok(()) }
+    /// ```
+    pub async fn get_attestations_by_jurisdiction(
+        &self,
+        subject: &str,
+        jurisdiction: &str,
+        start: u32,
+        limit: u32,
+    ) -> Result<Vec<Attestation>> {
+        let args = vec![
+            scval_address(subject)?,
+            scval_symbol(jurisdiction),
+            scval_u32(start),
+            scval_u32(limit),
+        ];
+        let val = self
+            .rpc
+            .simulate(
+                &self.contract_id_hex,
+                "get_attestations_by_jurisdiction",
+                args,
+            )
+            .await?;
+        scval_to_attestation_vec(&val)
+    }
+
+    /// Fetch a single multisig proposal by its ID.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// # use trustlink_client::{TrustLinkClient, Networks};
+    /// # #[tokio::main] async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = TrustLinkClient::new("C...", Networks::TESTNET)?;
+    /// let proposal = client.get_multisig_proposal("PROP_1").await?;
+    /// println!("proposal status: {:?}", proposal.status);
+    /// # Ok(()) }
+    /// ```
+    pub async fn get_multisig_proposal(&self, proposal_id: &str) -> Result<MultiSigProposal> {
+        let args = vec![scval_symbol(proposal_id)];
+        let val = self
+            .rpc
+            .simulate(&self.contract_id_hex, "get_multisig_proposal", args)
+            .await?;
+        scval_to_multisig_proposal(&val)
+    }
+
+    /// Return a paginated list of currently open multisig proposals.
+    ///
+    /// - `start` — zero-based start index.
+    /// - `limit` — maximum number of results to return.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// # use trustlink_client::{TrustLinkClient, Networks};
+    /// # #[tokio::main] async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = TrustLinkClient::new("C...", Networks::TESTNET)?;
+    /// let proposals = client.list_open_proposals(0, 20).await?;
+    /// println!("{} open proposals", proposals.len());
+    /// # Ok(()) }
+    /// ```
+    pub async fn list_open_proposals(
+        &self,
+        start: u32,
+        limit: u32,
+    ) -> Result<Vec<MultiSigProposal>> {
+        let args = vec![scval_u32(start), scval_u32(limit)];
+        let val = self
+            .rpc
+            .simulate(&self.contract_id_hex, "list_open_proposals", args)
+            .await?;
+        scval_to_multisig_proposal_vec(&val)
+    }
+
+    /// Fetch a single attestation request by its ID.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// # use trustlink_client::{TrustLinkClient, Networks};
+    /// # #[tokio::main] async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = TrustLinkClient::new("C...", Networks::TESTNET)?;
+    /// let request = client.get_attestation_request("REQ_1").await?;
+    /// println!("request status: {:?}", request.status);
+    /// # Ok(()) }
+    /// ```
+    pub async fn get_attestation_request(&self, request_id: &str) -> Result<AttestationRequest> {
+        let args = vec![scval_symbol(request_id)];
+        let val = self
+            .rpc
+            .simulate(&self.contract_id_hex, "get_attestation_request", args)
+            .await?;
+        scval_to_attestation_request(&val)
+    }
+
+    /// Return a paginated list of pending attestation requests.
+    ///
+    /// - `start` — zero-based start index.
+    /// - `limit` — maximum number of results to return.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// # use trustlink_client::{TrustLinkClient, Networks};
+    /// # #[tokio::main] async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = TrustLinkClient::new("C...", Networks::TESTNET)?;
+    /// let requests = client.get_pending_requests(0, 20).await?;
+    /// println!("{} pending requests", requests.len());
+    /// # Ok(()) }
+    /// ```
+    pub async fn get_pending_requests(
+        &self,
+        start: u32,
+        limit: u32,
+    ) -> Result<Vec<AttestationRequest>> {
+        let args = vec![scval_u32(start), scval_u32(limit)];
+        let val = self
+            .rpc
+            .simulate(&self.contract_id_hex, "get_pending_requests", args)
+            .await?;
+        scval_to_attestation_request_vec(&val)
+    }
+
+    /// Return a paginated list of attestation requests for `subject`.
+    ///
+    /// - `start` — zero-based start index.
+    /// - `limit` — maximum number of results to return.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// # use trustlink_client::{TrustLinkClient, Networks};
+    /// # #[tokio::main] async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = TrustLinkClient::new("C...", Networks::TESTNET)?;
+    /// let requests = client.get_requests_by_subject("GSUBJECT...", 0, 20).await?;
+    /// println!("{} requests", requests.len());
+    /// # Ok(()) }
+    /// ```
+    pub async fn get_requests_by_subject(
+        &self,
+        subject: &str,
+        start: u32,
+        limit: u32,
+    ) -> Result<Vec<AttestationRequest>> {
+        let args = vec![
+            scval_address(subject)?,
+            scval_u32(start),
+            scval_u32(limit),
+        ];
+        let val = self
+            .rpc
+            .simulate(&self.contract_id_hex, "get_requests_by_subject", args)
+            .await?;
+        scval_to_attestation_request_vec(&val)
     }
 
     /// Check whether `address` is a currently registered issuer.
