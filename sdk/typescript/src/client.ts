@@ -865,19 +865,6 @@ export class TrustLinkClient {
     );
   }
 
-  /**
-   * Returns the total count of attestations for a claim type.
-   * @param claimType - The claim type to count.
-   * @returns Total count as a bigint.
-   * @throws {InvalidClaimTypeError} If the claim type format is invalid.
-   * @throws {NotInitializedError} If the contract has not been initialized.
-   * @throws {TrustLinkError} For other contract errors.
-   */
-  async getClaimTypeCount(claimType: string): Promise<bigint> {
-    validateClaimType(claimType);
-    return this.simulate("get_claim_type_count", this.str(claimType));
-  }
-
   // ── Count Queries ──────────────────────────────────────────────────────────
 
   /**

@@ -104,16 +104,16 @@ async function main() {
     console.log(`  ${ct}: ${desc}`);
   }
 
-  // ── Claim type analytics (Issue #532) ────────────────────────────────────
-  console.log("\n=== Claim Type Analytics ===");
+  // ── Attestation Analytics ────────────────────────────────────────────────────
+  console.log("\n=== Attestation Analytics ===");
 
-  // Query the total number of active attestations for a given claim type.
-  // Useful for dashboards and capacity planning.
-  const kycCount = await client.getClaimTypeCount("KYC_PASSED");
-  console.log(`Total active KYC_PASSED attestations: ${kycCount}`);
+  // Query total attestations for subjects, issuers, or valid claims per subject.
+  // Note: Total count per claim type is not available in the contract API.
+  const subjectCount = await client.getSubjectAttestationCount(subjectAddress);
+  console.log(`Total attestations for subject: ${subjectCount}`);
 
-  const amlCount = await client.getClaimTypeCount("AML_CLEARED");
-  console.log(`Total active AML_CLEARED attestations: ${amlCount}`);
+  const issuerCount = await client.getIssuerAttestationCount(issuerAddress);
+  console.log(`Total attestations from issuer: ${issuerCount}`);
 
   // ── Error handling ───────────────────────────────────────────────────────
   console.log("\n=== Error Handling ===");
