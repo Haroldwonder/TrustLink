@@ -1,5 +1,12 @@
 //! High-level [`TrustLinkClient`] — the primary entry point for Rust
-//! applications that want to query TrustLink over the Soroban RPC.
+//! applications that want to query and write to TrustLink over the Soroban RPC.
+//!
+//! Read-only queries are performed via simulated transactions. State-changing
+//! entry points (e.g. [`TrustLinkClient::create_attestation`] and
+//! [`TrustLinkClient::revoke_attestation`]) are submitted as real, signed
+//! transactions through the `submit` path: simulate → assemble with the Soroban
+//! footprint/fees → sign with a provided [`SigningKey`] → `sendTransaction` →
+//! poll `getTransaction`.
 //!
 //! # Quick start
 //!
@@ -52,10 +59,11 @@ impl Networks {
 
 // ─── TrustLinkClient ──────────────────────────────────────────────────────────
 
-/// Read-only Rust client for the TrustLink contract.
+/// Rust client for the TrustLink contract.
 ///
-/// All methods perform a simulated transaction (no fees, no signing) over the
-/// Soroban JSON-RPC protocol.
+/// Read-only methods perform a simulated transaction (no fees, no signing) over
+/// the Soroban JSON-RPC protocol. Write methods build, sign and submit a real
+/// transaction and poll until it is confirmed.
 #[derive(Debug, Clone)]
 pub struct TrustLinkClient {
     /// 32-byte contract ID as hex (derived from the C… strkey on construction).
@@ -579,13 +587,176 @@ impl TrustLinkClient {
         scval_to_bool(&val)
     }
 
+    // ─── Issuer profile reads ──────────────────────────────────────────────────
+
+    /// Return the [`IssuerTier`] assigned to `issuer`.
+    pub async fn get_issuer_tier(&self, issuer: &str) -> Result<IssuerTier> {
+        let args = vec![scval_address(issuer)?];
+        let val = self
+            .rpc
+            .simulate(&self.contract_id_hex, "get_issuer_tier", args)
+            .await?;
+        scval_to_issuer_tier(&val)
+    }
+
+    /// Return the [`IssuerMetadata`] registered for `issuer`.
+    pub async fn get_issuer_metadata(&self, issuer: &str) -> Result<IssuerMetadata> {
+        let args = vec![scval_address(issuer)?];
+        let val = self
+            .rpc
+            .simulate(&self.contract_id_hex, "get_issuer_metadata", args)
+            .await?;
+        scval_to_issuer_metadata(&val)
+    }
+
+    /// Return the [`IssuerStats`] (issued / revoked counts) for `issuer`.
+    pub async fn get_issuer_stats(&self, issuer: &str) -> Result<IssuerStats> {
+        let args = vec![scval_address(issuer)?];
+        let val = self
+            .rpc
+            .simulate(&self.contract_id_hex, "get_issuer_stats", args)
+            .await?;
+        scval_to_issuer_stats(&val)
+    }
+
+    /// Return a paginated [`IssuerList`] of registered issuers.
+    ///
+    /// - `start` — zero-based start index.
+    /// - `limit` — maximum number of results to return (must be non-zero).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TrustLinkError::Conversion`] if `limit` is zero.
+    pub async fn get_issuer_list(&self, start: u32, limit: u32) -> Result<IssuerList> {
+        if limit == 0 {
+            return Err(TrustLinkError::Conversion(
+                "get_issuer_list: limit must be greater than zero".to_owned(),
+            ));
+        }
+        let args = vec![scval_u32(start), scval_u32(limit)];
+        let val = self
+            .rpc
+            .simulate(&self.contract_id_hex, "get_issuer_list", args)
+            .await?;
+        scval_to_issuer_list(&val)
+    }
+
+    // ─── Write operations (submit) ─────────────────────────────────────────────
+
+    /// Submit a state-changing contract invocation and poll until it is
+    /// confirmed, returning the confirmed transaction hash.
+    ///
+    /// The flow is: simulate → assemble with the Soroban footprint/fees →
+    /// sign with `signing_key` → `sendTransaction` → poll `getTransaction`.
+    ///
+    /// # Parameters
+    ///
+    /// - `function` — contract entry point name.
+    /// - `args` — contract arguments.
+    /// - `signing_key` — key used to sign the transaction envelope.
+    /// - `source_account` — the transaction source account (G… strkey).
+    /// - `sequence` — the source account's current sequence number.
+    pub async fn submit_and_poll(
+        &self,
+        function: &str,
+        args: Vec<stellar_xdr::curr::ScVal>,
+        signing_key: &SigningKey,
+        source_account: &str,
+        sequence: i64,
+    ) -> Result<String> {
+        let simulation = self
+            .rpc
+            .simulate(&self.contract_id_hex, function, args.clone())
+            .await?;
+
+        let tx = self.rpc.assemble_transaction(
+            &self.contract_id_hex,
+            function,
+            args,
+            &simulation,
+            source_account,
+            sequence,
+        )?;
+
+        let signed = signing_key.sign_transaction(&tx)?;
+        let hash = self.rpc.send_transaction(&signed).await?;
+        self.rpc.poll_transaction(&hash).await
+    }
+
+    /// Create a new attestation on-chain and return the confirmed transaction
+    /// hash.
+    ///
+    /// # Parameters
+    ///
+    /// - `issuer` — the issuing account (must be authorized).
+    /// - `subject` — the subject the attestation is about.
+    /// - `claim_type` — claim type symbol, e.g. `"KYC_PASSED"`.
+    /// - `expiration` — unix timestamp after which the claim expires.
+    /// - `signing_key` — key used to sign the transaction.
+    /// - `source_account` — the transaction source account (G… strkey).
+    /// - `sequence` — the source account's current sequence number.
+    pub async fn create_attestation(
+        &self,
+        issuer: &str,
+        subject: &str,
+        claim_type: &str,
+        expiration: u64,
+        signing_key: &SigningKey,
+        source_account: &str,
+        sequence: i64,
+    ) -> Result<String> {
+        let args = vec![
+            scval_address(issuer)?,
+            scval_address(subject)?,
+            scval_symbol(claim_type),
+            crate::xdr::scval_u64(expiration),
+        ];
+        self.submit_and_poll(
+            "create_attestation",
+            args,
+            signing_key,
+            source_account,
+            sequence,
+        )
+        .await
+    }
+
+    /// Revoke an existing attestation on-chain and return the confirmed
+    /// transaction hash.
+    ///
+    /// # Parameters
+    ///
+    /// - `issuer` — the issuing account (must be authorized).
+    /// - `attestation_id` — deterministic ID of the attestation to revoke.
+    /// - `signing_key` — key used to sign the transaction.
+    /// - `source_account` — the transaction source account (G… strkey).
+    /// - `sequence` — the source account's current sequence number.
+    pub async fn revoke_attestation(
+        &self,
+        issuer: &str,
+        attestation_id: &str,
+        signing_key: &SigningKey,
+        source_account: &str,
+        sequence: i64,
+    ) -> Result<String> {
+        let args = vec![scval_address(issuer)?, scval_symbol(attestation_id)];
+        self.submit_and_poll(
+            "revoke_attestation",
+            args,
+            signing_key,
+            source_account,
+            sequence,
+        )
+        .await
+    }
+
     // ─── Admin operations (write) ──────────────────────────────────────────────
     //
-    // This crate is a read-only client: every method above only *simulates* a
-    // transaction. State-changing admin entry points such as `register_bridge`
-    // and `remove_bridge` must be submitted as real, signed transactions by the
-    // caller. The helpers below build the exact argument vector the contract
-    // expects so it can be dropped into a transaction builder.
+    // State-changing admin entry points such as `register_bridge` and
+    // `remove_bridge` can be submitted as real, signed transactions via
+    // [`Self::submit_and_poll`]. The helpers below build the exact argument
+    // vector the contract expects so it can be dropped into a transaction
+    // builder.
     //
     // Contract entry point: `remove_bridge(admin: Address, bridge: Address)`
     //   - Requires `admin` authorization.

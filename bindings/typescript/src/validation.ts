@@ -54,6 +54,18 @@ export class InvalidNumericValueError extends TrustLinkError {
   }
 }
 
+/**
+ * Error thrown when an evidence hash format is invalid.
+ */
+export class InvalidEvidenceHashError extends TrustLinkError {
+  constructor(hash: string, reason?: string) {
+    super(
+      `Invalid evidence hash: "${hash}"${reason ? ` (${reason})` : ""}`
+    );
+    this.name = "InvalidEvidenceHashError";
+  }
+}
+
 // ─── Validation Helpers ─────────────────────────────────────────────────────
 
 // Stellar address pattern: starts with G, followed by 56 chars from the
@@ -186,6 +198,37 @@ export function validateAttestationId(id: string): void {
   if (!/^(?:[0-9a-f]{32}|[0-9a-f]{64})$/.test(trimmed)) {
     throw new TrustLinkError(
       "Attestation ID must be 32 or 64 lowercase hexadecimal characters"
+    );
+  }
+}
+
+/**
+ * Validates an evidence hash (BytesN<32>).
+ * @param hash - The evidence hash to validate (64 lowercase hex characters)
+ * @throws InvalidEvidenceHashError if the hash is invalid
+ */
+export function validateEvidenceHash(hash: string): void {
+  if (!hash || typeof hash !== "string") {
+    throw new InvalidEvidenceHashError(String(hash), "evidence hash is required");
+  }
+
+  const trimmed = hash.trim();
+
+  if (trimmed.length === 0) {
+    throw new InvalidEvidenceHashError(hash, "cannot be empty");
+  }
+
+  if (trimmed.length !== 64) {
+    throw new InvalidEvidenceHashError(
+      hash,
+      `must be exactly 64 characters (32 bytes), got ${trimmed.length}`
+    );
+  }
+
+  if (!/^[0-9a-f]{64}$/.test(trimmed)) {
+    throw new InvalidEvidenceHashError(
+      hash,
+      "must be lowercase hexadecimal characters"
     );
   }
 }

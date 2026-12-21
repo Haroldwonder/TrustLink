@@ -258,7 +258,7 @@ soroban contract invoke \
 
 ## Related Files
 - `DEPLOYMENT.md` - Step-by-step deployment procedures
-- `docs/CARGO_LOCK_POLICY.md` - Dependency management
+- `docs/cargo-lock-policy.md` - Dependency management
 - `Makefile` - Build commands for each environment
 - `.github/workflows/` - CI/CD configuration
 

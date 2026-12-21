@@ -12,12 +12,20 @@
 
 use proptest::prelude::*;
 use soroban_sdk::{
-    testutils::{Address as _, Ledger},
+    testutils::{Address as _, EnvTestConfig, Ledger},
     Address, Env, String,
 };
 use trustlink::{types::AttestationStatus, TrustLinkContract, TrustLinkContractClient};
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+/// `Env` that does not write a `test_snapshots/` file when dropped. Every
+/// proptest case creates its own `Env`, so snapshots would be numerous and random.
+fn env_without_snapshots() -> Env {
+    Env::new_with_config(EnvTestConfig {
+        capture_snapshot_at_drop: false,
+    })
+}
 
 fn deploy(env: &Env) -> TrustLinkContractClient {
     let id = env.register_contract(None, TrustLinkContract);
@@ -50,7 +58,7 @@ proptest! {
     fn prop_has_valid_claim_consistent_with_status_single(
         state in attestation_state_strategy(),
     ) {
-        let env = Env::default();
+        let env = env_without_snapshots();
         env.mock_all_auths();
         // Base time: 10_000 seconds.
         env.ledger().with_mut(|l| l.timestamp = 10_000);
@@ -116,7 +124,7 @@ proptest! {
     fn prop_has_valid_claim_false_after_issuer_removed(
         state in attestation_state_strategy(),
     ) {
-        let env = Env::default();
+        let env = env_without_snapshots();
         env.mock_all_auths();
         env.ledger().with_mut(|l| l.timestamp = 10_000);
 
@@ -177,7 +185,7 @@ proptest! {
     fn prop_has_valid_claim_consistent_with_status_multi(
         states in prop::collection::vec(attestation_state_strategy(), 1..5),
     ) {
-        let env = Env::default();
+        let env = env_without_snapshots();
         env.mock_all_auths();
         env.ledger().with_mut(|l| l.timestamp = 10_000);
 
@@ -255,7 +263,7 @@ proptest! {
     fn prop_has_valid_claim_false_after_issuer_removed_multi(
         states in prop::collection::vec(attestation_state_strategy(), 1..5),
     ) {
-        let env = Env::default();
+        let env = env_without_snapshots();
         env.mock_all_auths();
         env.ledger().with_mut(|l| l.timestamp = 10_000);
 
@@ -368,7 +376,7 @@ proptest! {
     fn prop_random_operation_sequences_preserve_invariants(
         ops in prop::collection::vec(op_strategy(), 1..25),
     ) {
-        let env = Env::default();
+        let env = env_without_snapshots();
         env.mock_all_auths();
         env.ledger().with_mut(|l| l.timestamp = 1_000_000);
 

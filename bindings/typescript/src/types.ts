@@ -164,6 +164,29 @@ export interface MultiSigProposal {
   cancelled: boolean;
 }
 
+/** Status of an attestation request. */
+export enum RequestStatus {
+  Pending = "Pending",
+  Fulfilled = "Fulfilled",
+  Rejected = "Rejected",
+  Cancelled = "Cancelled",
+  Expired = "Expired",
+}
+
+/** A pull-based attestation request submitted by a subject to a registered issuer. */
+export interface AttestationRequest {
+  id: string;
+  subject: string;
+  issuer: string;
+  claim_type: string;
+  timestamp: bigint;
+  expires_at: bigint;
+  status: RequestStatus;
+  rejection_reason: string | null;
+  /** Optional SHA-256 hash of supporting documents (64 hex chars). */
+  evidence_hash: string | null;
+}
+
 export interface TtlConfig {
   ttl_days: number;
 }
