@@ -21,6 +21,7 @@ import type {
   ContractMetadata,
   Delegation,
   Endorsement,
+  ExpirationHook,
   FeeConfig,
   GlobalStats,
   HealthStatus,
@@ -1009,6 +1010,25 @@ export class TrustLinkClient {
       this.u32(start),
       this.u32(limit)
     );
+  }
+
+  // ── Expiration Hooks ───────────────────────────────────────────────────────
+
+  /**
+   * Returns the expiration hook registered for a subject, or null if none is set.
+   *
+   * dApps can call this to show users whether a callback contract will be
+   * notified before their attestation expires, and how many days in advance.
+   *
+   * @param subject - Stellar address of the subject whose hook to look up.
+   * @returns The registered {@link ExpirationHook}, or `null` if no hook exists.
+   * @throws {InvalidAddressError} If the address format is invalid.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getExpirationHook(subject: string): Promise<ExpirationHook | null> {
+    validateAddress(subject);
+    return this.simulate("get_expiration_hook", this.addr(subject));
   }
 
   // ── Multi-Sig Proposals ────────────────────────────────────────────────────
