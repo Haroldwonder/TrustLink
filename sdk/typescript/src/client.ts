@@ -504,6 +504,8 @@ export class TrustLinkClient {
 
   /**
    * Returns whether the given claim type is registered in the contract registry.
+   * Implemented on top of `get_claim_type_description`, which returns `Some`
+   * for registered claim types and `None` otherwise.
    * @param claimType - The claim type to check.
    * @returns True if registered, false otherwise.
    * @throws {InvalidClaimTypeError} If the claim type format is invalid.
@@ -512,18 +514,24 @@ export class TrustLinkClient {
    */
   async getRegisteredClaimType(claimType: string): Promise<boolean> {
     validateClaimType(claimType);
-    return this.simulate("get_registered_claim_type", this.str(claimType));
+    const description = await this.simulate<string | null>(
+      "get_claim_type_description",
+      this.str(claimType)
+    );
+    return description != null;
   }
 
   /**
    * Returns whether the contract requires claim types to be pre-registered.
    * When true, free-text claim types are rejected on attestation creation.
+   * Backed by the contract's `get_registered_claim_type(env)` entry point,
+   * which takes no arguments and returns the registry enforcement flag.
    * @returns True if registration required, false otherwise.
    * @throws {NotInitializedError} If the contract has not been initialized.
    * @throws {TrustLinkError} For other contract errors.
    */
   async getRequireRegisteredClaimType(): Promise<boolean> {
-    return this.simulate("get_require_registered_claim_type");
+    return this.simulate("get_registered_claim_type");
   }
 
   // ── Rate Limiting ──────────────────────────────────────────────────────────
