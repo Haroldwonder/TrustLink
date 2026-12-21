@@ -98,6 +98,12 @@ options). Return types are inferred from the contract ABI — see
 // claim type from any registered issuer.
 await client.hasValidClaim(subject: string, claimType: string): Promise<boolean>
 
+// Batch variant: one boolean per subject, in the same order as `subjects`.
+await client.hasValidClaimBatch(
+  subjects: string[],
+  claimType: string
+): Promise<boolean[]>
+
 // Returns true only when the attestation was issued by the specific issuer.
 await client.hasValidClaimFromIssuer(
   subject: string,
