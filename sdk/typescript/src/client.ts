@@ -1169,18 +1169,12 @@ export class TrustLinkClient {
   }
 
   /**
-   * Returns the raw low-level request state for a given request ID.
-   * Distinct from getAttestationRequest(), which returns the high-level processed object.
+   * @deprecated Use getAttestationRequest() instead.
    * @param requestId - The request ID.
    * @returns Attestation request object.
-   * @throws {TrustLinkValidationError} If the request ID is invalid.
-   * @throws {NotInitializedError} If the contract has not been initialized.
-   * @throws {NotFoundError} If the request is not found.
-   * @throws {TrustLinkError} For other contract errors.
    */
   async getRequest(requestId: string): Promise<AttestationRequest> {
-    validateRequestId(requestId);
-    return this.simulate("get_request", this.str(requestId));
+    return this.getAttestationRequest(requestId);
   }
 
   // ── Endorsements ──────────────────────────────────────────────────────────
