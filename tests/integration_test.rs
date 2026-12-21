@@ -686,6 +686,15 @@ mod multi_issuer_tests {
 mod expiration_warning_property_tests {
     use super::*;
     use proptest::prelude::*;
+    use soroban_sdk::testutils::EnvTestConfig;
+
+    /// `Env` that does not write a `test_snapshots/` file when dropped. Every
+    /// proptest case creates its own `Env`, so snapshots would be numerous and random.
+    fn env_without_snapshots() -> Env {
+        Env::new_with_config(EnvTestConfig {
+            capture_snapshot_at_drop: false,
+        })
+    }
 
     // Feature: expiration-warning-query, Property 1: Subject-scoped filter correctness
     proptest! {
@@ -694,7 +703,7 @@ mod expiration_warning_property_tests {
             within_seconds in 100u64..10_000u64,
             num_attestations in 1usize..10usize,
         ) {
-            let env = Env::default();
+            let env = env_without_snapshots();
             env.mock_all_auths();
             
             let trustlink_id = env.register_contract(None, TrustLinkContract);
@@ -758,7 +767,7 @@ mod expiration_warning_property_tests {
             within_seconds in 100u64..10_000u64,
             num_attestations in 1usize..10usize,
         ) {
-            let env = Env::default();
+            let env = env_without_snapshots();
             env.mock_all_auths();
             
             let trustlink_id = env.register_contract(None, TrustLinkContract);
@@ -821,7 +830,7 @@ mod expiration_warning_property_tests {
         fn test_zero_window_returns_empty(
             num_attestations in 1usize..5usize,
         ) {
-            let env = Env::default();
+            let env = env_without_snapshots();
             env.mock_all_auths();
             
             let trustlink_id = env.register_contract(None, TrustLinkContract);
@@ -857,7 +866,7 @@ mod expiration_warning_property_tests {
             within_seconds in 100u64..10_000u64,
             num_attestations in 1usize..5usize,
         ) {
-            let env = Env::default();
+            let env = env_without_snapshots();
             env.mock_all_auths();
             
             let trustlink_id = env.register_contract(None, TrustLinkContract);
