@@ -1,5 +1,6 @@
 """Type definitions for TrustLink contract."""
 
+from dataclasses import dataclass
 from typing import TypedDict, Optional, List, Literal
 
 AttestationStatus = Literal["Valid", "Expired", "Revoked", "Pending"]
@@ -122,6 +123,11 @@ class MultiSigProposal(TypedDict):
     finalized: bool
 
 
+# Multi-signature proposal TTL, in seconds, as returned by the contract's
+# ``get_multisig_ttl`` entrypoint.
+MultiSigTtl = int
+
+
 class AttestationTemplate(TypedDict):
     """Named attestation template owned by an issuer."""
     issuer: str
@@ -138,6 +144,19 @@ class Delegation(TypedDict):
     delegate: str
     claim_type: str
     expiration: Optional[int]
+
+
+@dataclass
+class DisputeRecord:
+    """On-chain dispute record for an attestation."""
+    id: str
+    attestation_id: str
+    disputer: str
+    reason: str
+    status: str
+    created_at: int
+    resolved_at: Optional[int] = None
+    resolution: Optional[str] = None
 
 
 class ContractConfig(TypedDict):

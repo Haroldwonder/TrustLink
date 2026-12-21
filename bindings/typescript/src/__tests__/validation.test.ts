@@ -5,9 +5,11 @@ import {
   validateNonNegative,
   validatePositive,
   validateAttestationId,
+  validateJurisdiction,
   InvalidAddressError,
   InvalidClaimTypeError,
   InvalidNumericValueError,
+  InvalidJurisdictionError,
   TrustLinkError,
 } from "../validation";
 
@@ -97,5 +99,37 @@ describe("validateAttestationId", () => {
     expect(() => validateAttestationId("")).toThrow(TrustLinkError);
     expect(() => validateAttestationId("abc123")).toThrow(TrustLinkError);
     expect(() => validateAttestationId("A".repeat(32))).toThrow(TrustLinkError);
+  });
+});
+
+describe("validateJurisdiction", () => {
+  it("accepts valid uppercase ISO 3166-1 alpha-2 codes", () => {
+    expect(() => validateJurisdiction("US")).not.toThrow();
+    expect(() => validateJurisdiction("GB")).not.toThrow();
+    expect(() => validateJurisdiction("DE")).not.toThrow();
+  });
+
+  it("rejects lowercase codes", () => {
+    expect(() => validateJurisdiction("us")).toThrow(InvalidJurisdictionError);
+  });
+
+  it("rejects three-letter codes", () => {
+    expect(() => validateJurisdiction("USA")).toThrow(InvalidJurisdictionError);
+  });
+
+  it("rejects empty strings", () => {
+    expect(() => validateJurisdiction("")).toThrow(InvalidJurisdictionError);
+  });
+
+  it("rejects non-strings", () => {
+    expect(() => validateJurisdiction(123 as unknown as string)).toThrow(InvalidJurisdictionError);
+    expect(() => validateJurisdiction(null as unknown as string)).toThrow(InvalidJurisdictionError);
+    expect(() => validateJurisdiction(undefined as unknown as string)).toThrow(InvalidJurisdictionError);
+  });
+
+  it("rejects codes with digits or symbols", () => {
+    expect(() => validateJurisdiction("U1")).toThrow(InvalidJurisdictionError);
+    expect(() => validateJurisdiction("U$")).toThrow(InvalidJurisdictionError);
+    expect(() => validateJurisdiction("U-")).toThrow(InvalidJurisdictionError);
   });
 });

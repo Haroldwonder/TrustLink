@@ -14,12 +14,20 @@
 
 use proptest::prelude::*;
 use soroban_sdk::{
-    testutils::{Address as _, Ledger},
+    testutils::{Address as _, EnvTestConfig, Ledger},
     Address, Env, String, Vec,
 };
 use trustlink::{TrustLinkContract, TrustLinkContractClient};
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+/// `Env` that does not write a `test_snapshots/` file when dropped. Every
+/// proptest case creates its own `Env`, so snapshots would be numerous and random.
+fn env_without_snapshots() -> Env {
+    Env::new_with_config(EnvTestConfig {
+        capture_snapshot_at_drop: false,
+    })
+}
 
 fn deploy(env: &Env) -> TrustLinkContractClient {
     let id = env.register_contract(None, TrustLinkContract);
@@ -90,7 +98,7 @@ proptest! {
         state in attestation_state_strategy(),
         issuer_state in issuer_state_strategy(),
     ) {
-        let env = Env::default();
+        let env = env_without_snapshots();
         env.mock_all_auths();
         env.ledger().with_mut(|l| l.timestamp = 10_000);
 
@@ -173,7 +181,7 @@ proptest! {
         states_b in prop::collection::vec(attestation_state_strategy(), 1..3),
         issuer_state in issuer_state_strategy(),
     ) {
-        let env = Env::default();
+        let env = env_without_snapshots();
         env.mock_all_auths();
         env.ledger().with_mut(|l| l.timestamp = 10_000);
 
@@ -305,7 +313,7 @@ proptest! {
         states_b in prop::collection::vec(attestation_state_strategy(), 1..3),
         issuer_state in issuer_state_strategy(),
     ) {
-        let env = Env::default();
+        let env = env_without_snapshots();
         env.mock_all_auths();
         env.ledger().with_mut(|l| l.timestamp = 10_000);
 
@@ -439,7 +447,7 @@ proptest! {
         states_b in prop::collection::vec(attestation_state_strategy(), 1..3),
         issuer_state in issuer_state_strategy(),
     ) {
-        let env = Env::default();
+        let env = env_without_snapshots();
         env.mock_all_auths();
         env.ledger().with_mut(|l| l.timestamp = 10_000);
 
@@ -573,7 +581,7 @@ proptest! {
         attestation_state in attestation_state_strategy(),
         issuer_state in issuer_state_strategy(),
     ) {
-        let env = Env::default();
+        let env = env_without_snapshots();
         env.mock_all_auths();
         env.ledger().with_mut(|l| l.timestamp = 10_000);
 

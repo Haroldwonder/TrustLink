@@ -42,6 +42,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     println!("First page: {} attestations", page.len());
 
+    // Filter attestations by tag
+    let tagged = client
+        .get_attestations_by_tag("GABC...SUBJECT_ADDRESS", "defi")
+        .await?;
+    println!("Attestations tagged 'defi': {}", tagged.len());
+
+    // Filter attestations by jurisdiction (paginated)
+    let by_jurisdiction = client
+        .get_attestations_by_jurisdiction("GABC...SUBJECT_ADDRESS", "US", 0, 20)
+        .await?;
+    println!("US attestations: {}", by_jurisdiction.len());
+
     Ok(())
 }
 ```
@@ -65,6 +77,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `get_attestation_status(id)` | `get_attestation_status` |
 | `get_subject_attestations(subject, offset, limit)` | `get_subject_attestations` |
 | `get_issuer_attestations(issuer, offset, limit)` | `get_issuer_attestations` |
+| `get_attestations_by_tag(subject, tag)` | `get_attestations_by_tag` |
+| `get_attestations_by_jurisdiction(subject, jurisdiction, start, limit)` | `get_attestations_by_jurisdiction` |
 | `is_issuer(address)` | `is_issuer` |
 | `get_global_stats()` | `get_global_stats` |
 

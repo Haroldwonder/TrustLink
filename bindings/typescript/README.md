@@ -1,3 +1,6 @@
+# TrustLink TypeScript Bindings
+
+TypeScript client bindings for the TrustLink Soroban smart contract on Stellar.
 # TrustLink TypeScript Bindings (`@trustlink/contract`)
 
 > **Not sure which TypeScript package to use?**
@@ -25,6 +28,209 @@ both browser wallets and server-side signers.
 ## Installation
 
 ```bash
+npm install @trustlink/typescript-bindings
+```
+
+## Usage
+
+```typescript
+import { TrustLinkClient, CouncilOperation } from '@trustlink/typescript-bindings';
+import { SorobanRpc } from 'soroban-client';
+
+// Initialize the client
+const server = new SorobanRpc.Server('https://soroban-testnet.stellar.org');
+const contractId = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4';
+const client = new TrustLinkClient(contractId, server);
+```
+
+## Features
+
+### Template Management (Issue #1890)
+
+Create and manage attestation templates with reusable claim types:
+
+```typescript
+// Create a template
+await client.createTemplate(issuer, 'KYC_PASSED', {
+  templateId: 'KYC_PASSED',
+  issuer: issuerAddress,
+  claimType: 'KYC_PASSED',
+  metadata: { level: 'standard' },
+  createdAt: Date.now(),
+});
+
+// Get a template
+const template = await client.getTemplate(issuer, 'KYC_PASSED');
+
+// List templates
+const templates = await client.listTemplates(issuer, 0, 50);
+
+// Create attestation from template
+const attestationId = await client.createAttestationFromTemplate(
+  issuer,
+  'KYC_PASSED',
+  subject,
+  undefined, // expirationOverride
+  undefined  // metadataOverride
+);
+
+// Update template
+await client.updateTemplate(issuer, 'KYC_PASSED', updatedTemplate);
+```
+
+**Validation:** Template IDs must be:
+- Non-empty
+- Alphanumeric with underscores only
+- 64 characters or less
+
+### Dispute Workflow (Issue #1891)
+
+Allow subjects to dispute attestations and issuers/admins to resolve disputes:
+
+```typescript
+// Subject disputes an attestation
+await client.disputeAttestation(
+  subject,
+  attestationId,
+  'This information is incorrect'
+);
+
+// Issuer/admin resolves the dispute
+await client.resolveDispute(
+  resolver,
+  attestationId,
+  'Attestation corrected' // optional note
+);
+```
+
+**Validation:**
+- Dispute reason must be 500 characters or less
+- Validated client-side before submission
+
+### Admin-Council Proposal Methods (Issue #1892)
+
+Manage governance proposals through the council timelock mechanism:
+
+```typescript
+// Create a proposal
+const proposalId = await client.createCouncilProposal(
+  proposer,
+  CouncilOperation.UpdateTimelockDelay
+);
+
+// Approve the proposal
+await client.approveCouncilProposal(approver, proposalId);
+
+// Execute the proposal after timelock
+await client.executeCouncilAction(executor, proposalId);
+
+// Query proposal details
+const proposal = await client.getCouncilProposal(proposalId);
+
+// Get current timelock delay
+const delay = await client.getCouncilTimelockDelay();
+
+// Set timelock delay (admin only)
+await client.setCouncilTimelockDelay(admin, 86400); // 24 hours
+```
+
+**Supported Operations:**
+- `CouncilOperation.UpdateTimelockDelay`
+- `CouncilOperation.TransferAdmin`
+- `CouncilOperation.RevokeIssuer`
+- `CouncilOperation.RegisterIssuer`
+
+### Two-Step Admin Transfer (Issue #1893)
+
+Safer admin transfer process with confirmation from the new admin:
+
+```typescript
+// Step 1: Current admin proposes transfer
+await client.proposeAdminTransfer(currentAdmin, newAdmin);
+
+// Step 2: New admin accepts transfer
+await client.acceptAdminTransfer(newAdmin);
+
+// (Optional) Cancel pending transfer
+await client.cancelAdminTransfer(currentAdmin);
+
+// Check pending transfer
+const pending = await client.getPendingAdminTransfer();
+```
+
+**Deprecation Notice:**
+The `transferAdmin()` method is deprecated in favor of the safer two-step flow:
+- `proposeAdminTransfer()` → `acceptAdminTransfer()`
+
+## Testing
+
+```bash
+# Run all tests
+npm test
+
+# Run with coverage
+npm test -- --coverage
+```
+
+## Building
+
+```bash
+# Build TypeScript to JavaScript
+npm run build
+
+# Output goes to ./dist/
+```
+
+## Type Safety
+
+This library is fully typed with TypeScript. All methods include:
+- Full JSDoc documentation
+- Type-safe parameter and return types
+- IDE autocompletion support
+
+## Error Handling
+
+All contract invocations may throw errors. Example error types:
+- `Error` for validation failures
+- `SorobanRpc.Error` for contract execution failures
+
+```typescript
+try {
+  await client.createTemplate(issuer, 'INVALID!', template);
+} catch (error) {
+  if (error instanceof Error) {
+    console.error('Validation error:', error.message);
+  }
+}
+```
+
+## Methods Summary
+
+#### Template Management
+- `createTemplate(issuer, templateId, template)` - Create a new template
+- `updateTemplate(issuer, templateId, template)` - Update existing template
+- `getTemplate(issuer, templateId)` - Retrieve a specific template
+- `listTemplates(issuer, start?, limit?)` - List issuer's templates with pagination
+- `createAttestationFromTemplate(issuer, templateId, subject, expirationOverride?, metadataOverride?)` - Create attestation from template
+
+#### Dispute Workflow
+- `disputeAttestation(subject, attestationId, reason)` - Dispute an attestation
+- `resolveDispute(resolver, attestationId, note?)` - Resolve a dispute
+
+#### Council Operations
+- `createCouncilProposal(proposer, operation)` - Create a governance proposal
+- `approveCouncilProposal(approver, proposalId)` - Approve a proposal
+- `executeCouncilAction(executor, proposalId)` - Execute an approved proposal
+- `getCouncilProposal(proposalId)` - Get proposal details
+- `getCouncilTimelockDelay()` - Get current timelock delay
+- `setCouncilTimelockDelay(admin, seconds)` - Set new timelock delay
+
+#### Two-Step Admin Transfer
+- `proposeAdminTransfer(currentAdmin, newAdmin)` - Propose admin transfer
+- `acceptAdminTransfer(newAdmin)` - Accept pending transfer
+- `cancelAdminTransfer(currentAdmin)` - Cancel pending transfer
+- `getPendingAdminTransfer()` - Get pending transfer details
+- ~~`transferAdmin(currentAdmin, newAdmin)`~~ - **Deprecated**, use two-step flow
 npm install @trustlink/bindings
 ```
 
@@ -97,6 +303,12 @@ options). Return types are inferred from the contract ABI — see
 // Returns true if the subject holds at least one valid attestation of this
 // claim type from any registered issuer.
 await client.hasValidClaim(subject: string, claimType: string): Promise<boolean>
+
+// Batch variant: one boolean per subject, in the same order as `subjects`.
+await client.hasValidClaimBatch(
+  subjects: string[],
+  claimType: string
+): Promise<boolean[]>
 
 // Returns true only when the attestation was issued by the specific issuer.
 await client.hasValidClaimFromIssuer(
@@ -190,6 +402,41 @@ await client.createAttestation(
   tags?: string[]        // optional searchable tags
 ): Promise<string>
 
+// Create a time-locked attestation that only becomes valid at validFrom.
+await client.createAttestationValidFrom(
+  issuer: Keypair,
+  subject: string,
+  claimType: string,
+  validFrom: bigint,     // Unix timestamp when the attestation becomes valid
+  expiration?: bigint,   // Unix timestamp; omit or pass undefined for no expiry
+  metadata?: string,
+  tags?: string[]
+): Promise<string>
+
+// Create a versioned attestation (tracks a schema/version identifier).
+await client.createAttestationVersioned(
+  issuer: Keypair,
+  subject: string,
+  claimType: string,
+  version: number,
+  expiration?: bigint,
+  metadata?: string,
+  tags?: string[]
+): Promise<string>
+
+// Create a jurisdiction-scoped attestation. The jurisdiction must be a valid
+// ISO 3166-1 alpha-2 code (e.g. "US", "GB"); validated client-side before
+// submission — invalid codes throw InvalidJurisdictionError.
+await client.createAttestationJurisdiction(
+  issuer: Keypair,
+  subject: string,
+  claimType: string,
+  jurisdiction: string,  // ISO 3166-1 alpha-2 country code
+  expiration?: bigint,
+  metadata?: string,
+  tags?: string[]
+): Promise<string>
+
 // Revoke an existing attestation.
 await client.revokeAttestation(
   issuer: Keypair,
@@ -239,6 +486,171 @@ await client.bridgeAttestation(
 ): Promise<string>
 ```
 
+### Pull-Based Attestation Requests
+
+TrustLink supports a **pull-based request flow** where subjects主动向发行者请求证明，而不是等待发行者主动创建。这种模式在以下场景特别有用：
+
+- Subject 希望主动请求 KYC/AML 证明
+- 发行者需要先审查请求再决定是否签发
+- 需要对请求进行工作流控制（批准/拒绝）
+
+#### Request Lifecycle
+
+```
+Subject                  Issuer                   Contract
+  │                         │                        │
+  │──requestAttestation──▶│                         │
+  │   (creates Pending)    │                         │  
+  │                         │                         │
+  │                         │◀─getPendingRequests──│
+  │                         │   (issuer views queue) │
+  │                         │                        │
+  │                         │◀─getAttestationRequest│
+  │                         │   (view single request)│
+  │                         │                        │
+  │                         │◀─getRequestsBySubject │
+  │                         │   (subject's history)  │
+  │                         │                        │
+  │                         │                         │
+  │◀──fulfillRequest───│   (creates attestation)   │
+  │   (attestation ID)   │                         │
+  │                         │                         │
+  │◀──rejectRequest───│    (rejects with reason)   │
+  │                         │                         │
+  │──cancelRequest───▶│     (subject cancels)      │
+```
+
+#### Request Methods
+
+```typescript
+// Subject: Submit a new attestation request to an issuer
+await client.requestAttestation(
+  subject: Keypair,
+  issuer: string,
+  claimType: string,
+  evidenceHash?: string     // Optional SHA-256 hash of supporting docs (64 hex chars)
+): Promise<string>           // Returns request ID
+
+// Issuer: Fulfill a pending request (creates attestation)
+await client.fulfillRequest(
+  issuer: Keypair,
+  requestId: string,
+  expiration?: bigint        // Optional expiration timestamp
+): Promise<string>           // Returns the created attestation ID
+
+// Issuer: Reject a pending request
+await client.rejectRequest(
+  issuer: Keypair,
+  requestId: string,
+  reason?: string            // Optional rejection reason
+): Promise<string>
+
+// Subject: Cancel a pending request
+await client.cancelRequest(
+  subject: Keypair,
+  requestId: string
+): Promise<string>
+
+// Issuer: Clean up expired requests from the pending queue
+await client.cleanupExpiredRequests(issuer: Keypair): Promise<string>
+```
+
+#### Query Methods
+
+```typescript
+// Get a single request by ID
+await client.getAttestationRequest(requestId: string): Promise<AttestationRequest>
+
+// Get pending requests for an issuer (paginated)
+await client.getPendingRequests(
+  issuer: string,
+  start: number,
+  limit: number
+): Promise<AttestationRequest[]>
+
+// Get all requests by a subject (paginated, newest first)
+await client.getRequestsBySubject(
+  subject: string,
+  start: number,
+  limit: number
+): Promise<AttestationRequest[]>
+```
+
+#### Request Status
+
+A request can have one of the following statuses:
+
+- `Pending` - Request is waiting for issuer action
+- `Fulfilled` - Issuer created an attestation (request linked in audit log)
+- `Rejected` - Issuer rejected the request with a reason
+- `Cancelled` - Subject cancelled the request
+- `Expired` - Request TTL (7 days) has passed without action
+
+#### Example
+
+```typescript
+const subject = Keypair.fromSecret("S...");
+
+// 1. Subject requests KYC attestation
+const requestId = await client.requestAttestation(
+  subject,
+  "GAQ...",  // issuer address
+  "KYC_PASSED",
+  "abc123..." // optional evidence hash
+);
+console.log("Request ID:", requestId);
+
+// Later, issuer checks pending requests
+const pending = await client.getPendingRequests("GAQ...", 0, 10);
+console.log(pending.length, "pending requests");
+
+// Issuer fulfills the request
+const issuer = Keypair.fromSecret("S...");
+const attestationId = await client.fulfillRequest(
+  issuer,
+  requestId,
+  BigInt(Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60) // 1 year
+);
+console.log("Attestation created:", attestationId);
+```
+
+### Whitelist Mode
+
+Issuers can enable whitelist mode to restrict attestations to pre-approved subjects only.
+
+```typescript
+// Issuer: Add a subject to the whitelist
+await client.addToWhitelist(issuer: Keypair, subject: string): Promise<string>
+
+// Issuer: Bulk add subjects to the whitelist (max 50)
+await client.bulkAddToWhitelist(issuer: Keypair, subjects: string[]): Promise<string>
+
+// Issuer: Remove a subject from the whitelist
+await client.removeFromWhitelist(issuer: Keypair, subject: string): Promise<string>
+
+// Check if a subject is whitelisted with an issuer
+await client.isWhitelisted(issuer: string, subject: string): Promise<boolean>
+
+// Check if an issuer has whitelist mode enabled
+await client.isWhitelistEnabled(issuer: string): Promise<boolean>
+
+// Issuer: Enable or disable whitelist mode
+await client.setWhitelistEnabled(issuer: Keypair, enabled: boolean): Promise<string>
+```
+
+### Admin Dashboard Settings
+
+```typescript
+// Get the chunk size for batch operations
+await client.getChunkSize(): Promise<number>
+
+// Get the maximum attestations per subject (null = unlimited)
+await client.getMaxAttestationsPerSubject(): Promise<number | null>
+
+// Get whether metadata hash only mode is enabled
+await client.getMetadataHashOnly(): Promise<boolean>
+```
+
 Example:
 
 ```typescript
@@ -259,6 +671,74 @@ console.log("Attestation ID:", id);
 
 // Revoke with a reason
 await client.revokeAttestation(issuer, id, "Customer account closed");
+```
+
+### Specialized Attestation Variants
+
+In addition to the plain `createAttestation`, the bindings expose wrappers for
+three contract variants:
+
+#### Time-locked attestations (`createAttestationValidFrom`)
+
+The attestation is created immediately but only counts as valid once the
+`validFrom` timestamp is reached (status `"Pending"` until then).
+
+```typescript
+const validFrom = BigInt(Math.floor(Date.now() / 1000) + 24 * 60 * 60); // tomorrow
+const id = await client.createAttestationValidFrom(
+  issuer,
+  "GBRPYHIL2CI3...",
+  "KYC_PASSED",
+  validFrom,
+  oneYearFromNow,
+  JSON.stringify({ provider: "acme-kyc" })
+);
+console.log("Time-locked attestation:", id);
+```
+
+#### Versioned attestations (`createAttestationVersioned`)
+
+Records a version number alongside the attestation, useful when claim schemas
+or metadata formats evolve over time.
+
+```typescript
+const id = await client.createAttestationVersioned(
+  issuer,
+  "GBRPYHIL2CI3...",
+  "KYC_PASSED",
+  2, // schema version
+  oneYearFromNow,
+  JSON.stringify({ provider: "acme-kyc", schema: "v2" })
+);
+console.log("Versioned attestation:", id);
+```
+
+#### Jurisdiction-scoped attestations (`createAttestationJurisdiction`)
+
+Scopes the attestation to a country. The `jurisdiction` argument must be a
+valid **ISO 3166-1 alpha-2** code (two uppercase letters, e.g. `"US"`, `"GB"`,
+`"DE"`). Validation happens **client-side** before any transaction is built;
+an invalid code throws `InvalidJurisdictionError` without touching the network.
+
+```typescript
+import { InvalidJurisdictionError } from "@trustlink/bindings";
+
+try {
+  const id = await client.createAttestationJurisdiction(
+    issuer,
+    "GBRPYHIL2CI3...",
+    "KYC_PASSED",
+    "US", // ISO 3166-1 alpha-2
+    oneYearFromNow
+  );
+  console.log("Jurisdiction attestation:", id);
+} catch (err) {
+  if (err instanceof InvalidJurisdictionError) {
+    console.error("Bad country code:", err.message);
+  } else {
+    throw err;
+  }
+}
 ```
 
 ### Admin Operations
@@ -403,6 +883,14 @@ Contract error codes and their names are also exported:
 ```typescript
 import { CONTRACT_ERRORS } from "@trustlink/bindings";
 // CONTRACT_ERRORS[4] === "NotFound"
+```
+
+Client-side validation errors are also exported as dedicated error classes:
+
+```typescript
+import { InvalidJurisdictionError } from "@trustlink/bindings";
+// Thrown by createAttestationJurisdiction when the jurisdiction is not a
+// valid ISO 3166-1 alpha-2 code.
 ```
 
 ---

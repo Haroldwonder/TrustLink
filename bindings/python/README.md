@@ -131,6 +131,8 @@ async def check_kyc(address: str) -> dict:
 - `get_version()` - Get contract semantic version string
 - `get_multisig_proposal(proposal_id)` - Get multi-sig proposal details
 - `is_whitelisted(issuer, subject)` - Check if subject is on issuer's whitelist
+- `get_dispute(attestation_id)` - Get dispute details for an attestation
+- `has_valid_undisputed_claim(subject, claim_type)` - Check if subject has a valid claim with no open dispute
 
 ### Write Operations
 
@@ -142,6 +144,8 @@ async def check_kyc(address: str) -> dict:
 - `cosign_attestation(issuer_secret, proposal_id)` - Co-sign multi-sig proposal
 - `add_to_whitelist(issuer_secret, subject)` - Add subject to issuer's whitelist
 - `enable_whitelist_mode(issuer_secret, enabled)` - Toggle whitelist mode
+- `dispute_attestation(subject_secret, attestation_id, reason)` - File a dispute against an attestation
+- `resolve_dispute(admin_secret, attestation_id, uphold)` - Resolve a dispute (admin only)
 
 ## Health Check
 
@@ -218,6 +222,36 @@ with TrustLinkClient(
     # Verify before issuing
     if client.is_whitelisted(ISSUER_ADDRESS, SUBJECT):
         client.create_attestation(ISSUER_SECRET, SUBJECT, "KYC_PASSED")
+```
+
+## Disputes
+
+Subjects can dispute an attestation they believe is incorrect. While a dispute is
+open, the attestation is excluded from `has_valid_undisputed_claim` checks.
+
+```python
+from trustlink import TrustLinkClient
+
+SUBJECT_SECRET = "SXXXXXX"
+ADMIN_SECRET = "SYYYYYY"
+ATTESTATION_ID = "att_..."
+
+with TrustLinkClient(
+    contract_id="C...",
+    rpc_url="https://soroban-testnet.stellar.org",
+) as client:
+    # File a dispute against an attestation
+    client.dispute_attestation(SUBJECT_SECRET, ATTESTATION_ID, reason="Incorrect claim")
+
+    # Inspect the dispute record
+    dispute = client.get_dispute(ATTESTATION_ID)
+    print(dispute["status"], dispute["reason"])
+
+    # Check for a valid claim that is not under dispute
+    has_claim = client.has_valid_undisputed_claim("GXXXXXX", "KYC_PASSED")
+
+    # Resolve the dispute (admin only); uphold=True revokes the attestation
+    client.resolve_dispute(ADMIN_SECRET, ATTESTATION_ID, uphold=True)
 ```
 
 ## Type Hints

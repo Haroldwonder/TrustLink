@@ -111,7 +111,6 @@ TrustLink/
 │   ├── admin.rs            # Admin role management
 │   ├── attestation.rs      # Attestation creation and lifecycle
 │   ├── bundle.rs           # Bundle attestation batching
-│   ├── bundle-data.rs      # Bundle data structures
 │   ├── constants.rs        # Contract constants and configuration
 │   ├── errors.rs           # Error type definitions
 │   ├── multisig.rs         # Multi-signature attestation support
@@ -121,8 +120,8 @@ TrustLink/
 ├── tests/
 │   └── integration_test.rs     # Integration tests
 ├── Cargo.toml              # Dependencies
-├── Makefile                # Build commands
-├── build.ps1               # Windows build script
+├── Makefile                # Build commands (cross-platform)
+├── build.ps1               # Windows build script (uses Stellar CLI + wasm-opt)
 ├── README.md               # Main documentation
 ├── DEPLOYMENT.md           # Deployment guide
 ├── PROJECT_STATUS.md       # This file
