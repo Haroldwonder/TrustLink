@@ -28,3 +28,13 @@ export * from "./eventSubscriptions";
 export * from "./bundleHelpers";
 export { CircuitBreaker, withRetry } from "./resilience";
 export type { RetryOptions, CircuitBreakerOptions, ResilienceConfig } from "./resilience";
+
+// Explicit re-exports for the attestation variant API (issue #1900).
+// These are also covered by the wildcard re-exports above, but are listed
+// explicitly so the public surface is discoverable and stable.
+export { InvalidJurisdictionError, validateJurisdiction } from "./validation";
+export type {
+  CreateAttestationValidFromParams,
+  CreateAttestationVersionedParams,
+  CreateAttestationJurisdictionParams,
+} from "./types";

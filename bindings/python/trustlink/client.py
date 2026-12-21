@@ -20,6 +20,7 @@ from .types import (
     ContractConfig,
     ContractMetadata,
     Delegation,
+    DisputeRecord,
     GlobalStats,
     IssuerStats,
     MultiSigProposal,
@@ -590,6 +591,45 @@ class TrustLinkClient:
             "is_whitelisted", self._addr(issuer), self._addr(subject)
         )
 
+    def get_dispute(
+        self, dispute_id: str,
+        *, retry_attempts: Optional[int] = None,
+    ) -> DisputeRecord:
+        """Get a dispute record.
+
+        Args:
+            dispute_id: Dispute ID
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            DisputeRecord for the dispute
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "get_dispute", self._str(dispute_id)
+        )
+
+    def has_valid_undisputed_claim(
+        self, subject: str, claim_type: str,
+        *, retry_attempts: Optional[int] = None,
+    ) -> bool:
+        """Check if subject has a valid claim that is not under dispute.
+
+        Args:
+            subject: Subject address
+            claim_type: Claim type identifier
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            True if subject has a valid, undisputed claim of the given type
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "has_valid_undisputed_claim",
+            self._addr(subject),
+            self._str(claim_type),
+        )
+
     # ─── Write Operations ──────────────────────────────────────────────────────
     # Write operations are NOT retried automatically — retrying a submitted
     # transaction can cause double-submission.  Callers who need idempotency
@@ -790,6 +830,50 @@ class TrustLinkClient:
                 type=xdr.SCValType.SC_VAL_TYPE_BOOL,
                 b=enabled,
             ),
+        )
+
+    def dispute_attestation(
+        self,
+        issuer_secret: str,
+        attestation_id: str,
+        reason: str,
+    ) -> None:
+        """Dispute an attestation.
+
+        Args:
+            issuer_secret: Disputing issuer secret key
+            attestation_id: Attestation ID to dispute
+            reason: Reason for the dispute
+        """
+        issuer_addr = Keypair.from_secret(issuer_secret).public_key
+        self._invoke(
+            issuer_secret,
+            "dispute_attestation",
+            self._addr(issuer_addr),
+            self._str(attestation_id),
+            self._str(reason),
+        )
+
+    def resolve_dispute(
+        self,
+        admin_secret: str,
+        dispute_id: str,
+        resolution: str,
+    ) -> None:
+        """Resolve a dispute (admin only).
+
+        Args:
+            admin_secret: Admin secret key
+            dispute_id: Dispute ID to resolve
+            resolution: Resolution description
+        """
+        admin_addr = Keypair.from_secret(admin_secret).public_key
+        self._invoke(
+            admin_secret,
+            "resolve_dispute",
+            self._addr(admin_addr),
+            self._str(dispute_id),
+            self._str(resolution),
         )
 
     # ─── Internal Helpers ──────────────────────────────────────────────────────

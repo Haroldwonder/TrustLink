@@ -402,6 +402,41 @@ await client.createAttestation(
   tags?: string[]        // optional searchable tags
 ): Promise<string>
 
+// Create a time-locked attestation that only becomes valid at validFrom.
+await client.createAttestationValidFrom(
+  issuer: Keypair,
+  subject: string,
+  claimType: string,
+  validFrom: bigint,     // Unix timestamp when the attestation becomes valid
+  expiration?: bigint,   // Unix timestamp; omit or pass undefined for no expiry
+  metadata?: string,
+  tags?: string[]
+): Promise<string>
+
+// Create a versioned attestation (tracks a schema/version identifier).
+await client.createAttestationVersioned(
+  issuer: Keypair,
+  subject: string,
+  claimType: string,
+  version: number,
+  expiration?: bigint,
+  metadata?: string,
+  tags?: string[]
+): Promise<string>
+
+// Create a jurisdiction-scoped attestation. The jurisdiction must be a valid
+// ISO 3166-1 alpha-2 code (e.g. "US", "GB"); validated client-side before
+// submission — invalid codes throw InvalidJurisdictionError.
+await client.createAttestationJurisdiction(
+  issuer: Keypair,
+  subject: string,
+  claimType: string,
+  jurisdiction: string,  // ISO 3166-1 alpha-2 country code
+  expiration?: bigint,
+  metadata?: string,
+  tags?: string[]
+): Promise<string>
+
 // Revoke an existing attestation.
 await client.revokeAttestation(
   issuer: Keypair,
@@ -638,6 +673,74 @@ console.log("Attestation ID:", id);
 await client.revokeAttestation(issuer, id, "Customer account closed");
 ```
 
+### Specialized Attestation Variants
+
+In addition to the plain `createAttestation`, the bindings expose wrappers for
+three contract variants:
+
+#### Time-locked attestations (`createAttestationValidFrom`)
+
+The attestation is created immediately but only counts as valid once the
+`validFrom` timestamp is reached (status `"Pending"` until then).
+
+```typescript
+const validFrom = BigInt(Math.floor(Date.now() / 1000) + 24 * 60 * 60); // tomorrow
+const id = await client.createAttestationValidFrom(
+  issuer,
+  "GBRPYHIL2CI3...",
+  "KYC_PASSED",
+  validFrom,
+  oneYearFromNow,
+  JSON.stringify({ provider: "acme-kyc" })
+);
+console.log("Time-locked attestation:", id);
+```
+
+#### Versioned attestations (`createAttestationVersioned`)
+
+Records a version number alongside the attestation, useful when claim schemas
+or metadata formats evolve over time.
+
+```typescript
+const id = await client.createAttestationVersioned(
+  issuer,
+  "GBRPYHIL2CI3...",
+  "KYC_PASSED",
+  2, // schema version
+  oneYearFromNow,
+  JSON.stringify({ provider: "acme-kyc", schema: "v2" })
+);
+console.log("Versioned attestation:", id);
+```
+
+#### Jurisdiction-scoped attestations (`createAttestationJurisdiction`)
+
+Scopes the attestation to a country. The `jurisdiction` argument must be a
+valid **ISO 3166-1 alpha-2** code (two uppercase letters, e.g. `"US"`, `"GB"`,
+`"DE"`). Validation happens **client-side** before any transaction is built;
+an invalid code throws `InvalidJurisdictionError` without touching the network.
+
+```typescript
+import { InvalidJurisdictionError } from "@trustlink/bindings";
+
+try {
+  const id = await client.createAttestationJurisdiction(
+    issuer,
+    "GBRPYHIL2CI3...",
+    "KYC_PASSED",
+    "US", // ISO 3166-1 alpha-2
+    oneYearFromNow
+  );
+  console.log("Jurisdiction attestation:", id);
+} catch (err) {
+  if (err instanceof InvalidJurisdictionError) {
+    console.error("Bad country code:", err.message);
+  } else {
+    throw err;
+  }
+}
+```
+
 ### Admin Operations
 
 ```typescript
@@ -780,6 +883,14 @@ Contract error codes and their names are also exported:
 ```typescript
 import { CONTRACT_ERRORS } from "@trustlink/bindings";
 // CONTRACT_ERRORS[4] === "NotFound"
+```
+
+Client-side validation errors are also exported as dedicated error classes:
+
+```typescript
+import { InvalidJurisdictionError } from "@trustlink/bindings";
+// Thrown by createAttestationJurisdiction when the jurisdiction is not a
+// valid ISO 3166-1 alpha-2 code.
 ```
 
 ---

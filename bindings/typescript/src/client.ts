@@ -520,6 +520,7 @@ import {
 import {
   validateAddress,
   validateClaimType,
+  validateJurisdiction,
   validateNonNegative,
   validatePositive,
   validateAttestationId,
@@ -539,6 +540,38 @@ export type { Attestation, AttestationStatus, AuditEntry, ClaimTypeInfo,
   ContractConfig, ContractMetadata, Delegation, Endorsement, FeeConfig, GlobalStats,
   HealthStatus, IssuerMetadata, IssuerStats, IssuerTier, MultiSigProposal,
   TtlConfig, RevocationList, RevocationListFormat, AttestationRequest, RequestStatus };
+
+// ─── Attestation variant options ──────────────────────────────────────────────
+
+/** Options for `createAttestationValidFrom` (time-locked attestations). */
+export interface CreateAttestationValidFromOptions {
+  /** Unix timestamp (seconds) from which the attestation is valid. */
+  validFrom: bigint;
+  /** Optional Unix timestamp (seconds) at which the attestation expires. */
+  expiration?: bigint;
+  /** Optional metadata string. */
+  metadata?: string;
+}
+
+/** Options for `createAttestationVersioned`. */
+export interface CreateAttestationVersionedOptions {
+  /** Optional Unix timestamp (seconds) at which the attestation expires. */
+  expiration?: bigint;
+  /** Optional metadata string. */
+  metadata?: string;
+  /** Schema/version identifier for the attestation payload. */
+  version: number;
+}
+
+/** Options for `createAttestationJurisdiction`. */
+export interface CreateAttestationJurisdictionOptions {
+  /** ISO 3166-1 alpha-2 jurisdiction code (e.g. "US", "DE"). */
+  jurisdiction: string;
+  /** Optional Unix timestamp (seconds) at which the attestation expires. */
+  expiration?: bigint;
+  /** Optional metadata string. */
+  metadata?: string;
+}
 
 // ─── Client options ───────────────────────────────────────────────────────────
 
@@ -901,6 +934,74 @@ export class TrustLinkClient {
       optionVal(expiration !== undefined ? u64(expiration) : null),
       optionVal(metadata !== undefined ? str(metadata) : null),
       optionVal(tags !== undefined ? vecStr(tags) : null),
+    ], issuer);
+  }
+
+  /**
+   * Create a time-locked attestation that only becomes valid at `validFrom`.
+   * Returns the attestation ID.
+   */
+  async createAttestationValidFrom(
+    issuer: Keypair,
+    subject: string,
+    claimType: string,
+    validFrom: bigint,
+    expiration?: bigint,
+    metadata?: string,
+  ): Promise<string> {
+    return this.invoke("create_attestation_valid_from", [
+      addr(issuer.publicKey()),
+      addr(subject),
+      str(claimType),
+      u64(validFrom),
+      optionVal(expiration !== undefined ? u64(expiration) : null),
+      optionVal(metadata !== undefined ? str(metadata) : null),
+    ], issuer);
+  }
+
+  /**
+   * Create a versioned attestation carrying a schema version identifier.
+   * Returns the attestation ID.
+   */
+  async createAttestationVersioned(
+    issuer: Keypair,
+    subject: string,
+    claimType: string,
+    expiration?: bigint,
+    metadata?: string,
+    version?: number,
+  ): Promise<string> {
+    return this.invoke("create_attestation_versioned", [
+      addr(issuer.publicKey()),
+      addr(subject),
+      str(claimType),
+      optionVal(expiration !== undefined ? u64(expiration) : null),
+      optionVal(metadata !== undefined ? str(metadata) : null),
+      optionVal(version !== undefined ? u32(version) : null),
+    ], issuer);
+  }
+
+  /**
+   * Create a jurisdiction-scoped attestation. The jurisdiction must be a valid
+   * ISO 3166-1 alpha-2 code and is validated client-side before submission.
+   * Returns the attestation ID.
+   */
+  async createAttestationJurisdiction(
+    issuer: Keypair,
+    subject: string,
+    claimType: string,
+    jurisdiction: string,
+    expiration?: bigint,
+    metadata?: string,
+  ): Promise<string> {
+    validateJurisdiction(jurisdiction);
+    return this.invoke("create_attestation_jurisdiction", [
+      addr(issuer.publicKey()),
+      addr(subject),
+      str(claimType),
+      str(jurisdiction),
+      optionVal(expiration !== undefined ? u64(expiration) : null),
+      optionVal(metadata !== undefined ? str(metadata) : null),
     ], issuer);
   }
 
