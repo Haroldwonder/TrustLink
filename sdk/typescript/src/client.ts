@@ -13,13 +13,17 @@ import {
 
 import type {
   Attestation,
+  AttestationBundle,
   AttestationRequest,
   AttestationStatus,
+  AttestationVersionSnapshot,
   AuditEntry,
   ClaimTypeInfo,
   ContractConfig,
   ContractMetadata,
+  DecayConfig,
   Delegation,
+  DisputeRecord,
   Endorsement,
   ExpirationHook,
   FeeConfig,
@@ -46,6 +50,7 @@ import {
   validateAddress,
   validateClaimType,
   validateAttestationId,
+  validateBundleId,
   validateProposalId,
   validateRequestId,
   validateTemplateId,
@@ -787,6 +792,62 @@ export class TrustLinkClient {
     return this.simulate("get_audit_log", this.str(attestationId));
   }
 
+  /**
+   * Returns all prior version snapshots of an amended attestation's metadata,
+   * in the order they were superseded. The current metadata lives on the
+   * attestation itself and is not included here.
+   * @param attestationId - The attestation ID.
+   * @returns Array of version snapshot objects (empty if never amended).
+   * @throws {TrustLinkValidationError} If the attestation ID is invalid.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getAttestationHistory(
+    attestationId: string
+  ): Promise<AttestationVersionSnapshot[]> {
+    validateAttestationId(attestationId);
+    return this.simulate("get_attestation_history", this.str(attestationId));
+  }
+
+  // ── Confidence Score & Decay Config ────────────────────────────────────────
+
+  /**
+   * Returns the current confidence score (0–100) for a valid attestation,
+   * incorporating issuer tier, endorsements, inactivity decay, and revocation-ratio decay.
+   * Returns `null` if the attestation does not exist, is deleted, or is not currently valid.
+   * @param attestationId - The attestation ID.
+   * @returns Confidence score or `null` if the attestation cannot be scored.
+   * @throws {TrustLinkValidationError} If the attestation ID is invalid.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getConfidenceScore(attestationId: string): Promise<number | null> {
+    validateAttestationId(attestationId);
+    return this.simulate("get_confidence_score", this.str(attestationId));
+  }
+
+  /**
+   * Returns the active decay configuration used by `getConfidenceScore()`.
+   * Returns the contract defaults (`half_life_days: 90`, `revocation_weight: 50`)
+   * if no custom configuration has been set.
+   * @returns Decay configuration object.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getDecayConfig(): Promise<DecayConfig> {
+    return this.simulate("get_decay_config");
+  }
+
+  /**
+   * Returns whether an admin has explicitly configured custom decay parameters.
+   * @returns True if a custom decay config is stored on-chain, false if defaults apply.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async isDecayConfigSet(): Promise<boolean> {
+    return this.simulate("is_decay_config_set");
+  }
+
   // ── Claim Verification ─────────────────────────────────────────────────────
 
   /**
@@ -901,6 +962,75 @@ export class TrustLinkClient {
       "has_all_claims",
       this.addr(subject),
       this.strVec(claimTypes)
+    );
+  }
+
+  // ── Disputes ───────────────────────────────────────────────────────────────
+
+  /**
+   * Returns the dispute record for an attestation, or `null` if no dispute exists.
+   * Resolved dispute records remain on-chain for audit history (`status` will be
+   * `DisputeStatus.Upheld` or `DisputeStatus.Rejected`).
+   * @param attestationId - The attestation ID.
+   * @returns Dispute record object or `null` if none exists.
+   * @throws {TrustLinkValidationError} If the attestation ID is invalid.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getDispute(attestationId: string): Promise<DisputeRecord | null> {
+    validateAttestationId(attestationId);
+    return this.simulate("get_dispute", this.str(attestationId));
+  }
+
+  /**
+   * Checks if a subject has a valid attestation of a specific claim type
+   * that is not under an open dispute.
+   * @param subject - Stellar address of the subject.
+   * @param claimType - The claim type to check.
+   * @returns True if the subject has a valid undisputed claim, false otherwise.
+   * @throws {InvalidAddressError} If the address format is invalid.
+   * @throws {InvalidClaimTypeError} If the claim type format is invalid.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async hasValidUndisputedClaim(
+    subject: string,
+    claimType: string
+  ): Promise<boolean> {
+    validateAddress(subject);
+    validateClaimType(claimType);
+    return this.simulate(
+      "has_valid_undisputed_claim",
+      this.addr(subject),
+      this.str(claimType)
+    );
+  }
+
+  /**
+   * Checks if a subject has a valid attestation from a specific issuer of a given
+   * claim type that is not under an open dispute.
+   * @param subject - Stellar address of the subject.
+   * @param claimType - The claim type to check.
+   * @param issuer - Stellar address of the issuer.
+   * @returns True if the subject has a valid undisputed claim from the issuer, false otherwise.
+   * @throws {InvalidAddressError} If any address format is invalid.
+   * @throws {InvalidClaimTypeError} If the claim type format is invalid.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async hasUndisputedClaimFrom(
+    subject: string,
+    claimType: string,
+    issuer: string
+  ): Promise<boolean> {
+    validateAddress(subject);
+    validateClaimType(claimType);
+    validateAddress(issuer);
+    return this.simulate(
+      "has_undisputed_claim_from",
+      this.addr(subject),
+      this.str(claimType),
+      this.addr(issuer)
     );
   }
 
@@ -1381,6 +1511,76 @@ export class TrustLinkClient {
   async isWhitelistEnabled(issuer: string): Promise<boolean> {
     validateAddress(issuer);
     return this.simulate("is_whitelist_enabled", this.addr(issuer));
+  }
+
+  // ── Bundles ────────────────────────────────────────────────────────────────
+
+  /**
+   * Returns metadata for an attestation bundle by ID.
+   * @param bundleId - The bundle ID.
+   * @returns Attestation bundle object.
+   * @throws {TrustLinkValidationError} If the bundle ID is invalid.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {NotFoundError} If the bundle is not found.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getBundle(bundleId: string): Promise<AttestationBundle> {
+    validateBundleId(bundleId);
+    return this.simulate("get_bundle", this.str(bundleId));
+  }
+
+  /**
+   * Returns all attestations belonging to a bundle.
+   * @param bundleId - The bundle ID.
+   * @returns Array of attestation objects in the bundle.
+   * @throws {TrustLinkValidationError} If the bundle ID is invalid.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {NotFoundError} If the bundle is not found.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getBundleAttestations(bundleId: string): Promise<Attestation[]> {
+    validateBundleId(bundleId);
+    return this.simulate("get_bundle_attestations", this.str(bundleId));
+  }
+
+  /**
+   * Checks whether all attestations in a bundle are still valid (none revoked or deleted).
+   * @param bundleId - The bundle ID.
+   * @returns True if all attestations in the bundle remain valid, false otherwise.
+   * @throws {TrustLinkValidationError} If the bundle ID is invalid.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {NotFoundError} If the bundle is not found.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async isBundleValid(bundleId: string): Promise<boolean> {
+    validateBundleId(bundleId);
+    return this.simulate("is_bundle_valid", this.str(bundleId));
+  }
+
+  /**
+   * Returns the ordered list of bundle IDs created by an issuer.
+   * @param issuer - Stellar address of the issuer.
+   * @returns Array of bundle IDs.
+   * @throws {InvalidAddressError} If the address format is invalid.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getIssuerBundles(issuer: string): Promise<string[]> {
+    validateAddress(issuer);
+    return this.simulate("get_issuer_bundles", this.addr(issuer));
+  }
+
+  /**
+   * Returns the ordered list of bundle IDs issued to a subject.
+   * @param subject - Stellar address of the subject.
+   * @returns Array of bundle IDs.
+   * @throws {InvalidAddressError} If the address format is invalid.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getSubjectBundles(subject: string): Promise<string[]> {
+    validateAddress(subject);
+    return this.simulate("get_subject_bundles", this.addr(subject));
   }
 
   // ── Pagination Helpers ─────────────────────────────────────────────────────

@@ -183,6 +183,69 @@ export interface AttestationRequest {
   rejection_reason: string | null;
 }
 
+/**
+ * A point-in-time snapshot of an attestation's mutable fields, saved before
+ * each amendment so callers can reconstruct the full version history.
+ */
+export interface AttestationVersionSnapshot {
+  version: number;
+  metadata: string | null;
+  amended_at: bigint;
+  amended_by: string;
+}
+
+/**
+ * Configurable parameters for issuer reputation decay, applied at read time
+ * inside `get_confidence_score`.
+ */
+export interface DecayConfig {
+  /** Number of days of inactivity after which the score is halved (0 disables inactivity decay). */
+  half_life_days: number;
+  /** Scaling factor (0–100) applied to the revocation ratio before subtracting from the score. */
+  revocation_weight: number;
+}
+
+/**
+ * Status of a dispute record.
+ * Mirrors the contract's `DisputeStatus` enum discriminants (`Open = 0`, `Upheld = 1`, `Rejected = 2`).
+ */
+export enum DisputeStatus {
+  /** Dispute is currently open and unresolved. */
+  Open = 0,
+  /** Dispute was upheld (subject's claim was valid). */
+  Upheld = 1,
+  /** Dispute was rejected (issuer's attestation was valid). */
+  Rejected = 2,
+}
+
+/**
+ * A dispute record raised by a subject against one of their attestations.
+ * Records remain after resolution to maintain an audit trail.
+ */
+export interface DisputeRecord {
+  attestation_id: string;
+  subject: string;
+  reason: string;
+  disputed_at: bigint;
+  status: DisputeStatus;
+  resolved_by: string | null;
+  resolved_at: bigint | null;
+  resolution_note: string | null;
+}
+
+/**
+ * Metadata for a bundle of attestations issued atomically.
+ */
+export interface AttestationBundle {
+  id: string;
+  issuer: string;
+  subject: string;
+  claim_types: string[];
+  timestamp: bigint;
+  attestation_ids: string[];
+  all_valid: boolean;
+}
+
 export class TrustLinkError extends Error {
   constructor(public readonly code: number, name: string, message?: string) {
     super(message ?? name);
