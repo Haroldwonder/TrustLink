@@ -98,6 +98,12 @@ options). Return types are inferred from the contract ABI — see
 // claim type from any registered issuer.
 await client.hasValidClaim(subject: string, claimType: string): Promise<boolean>
 
+// Batch variant: one boolean per subject, in the same order as `subjects`.
+await client.hasValidClaimBatch(
+  subjects: string[],
+  claimType: string
+): Promise<boolean[]>
+
 // Returns true only when the attestation was issued by the specific issuer.
 await client.hasValidClaimFromIssuer(
   subject: string,
@@ -237,6 +243,171 @@ await client.bridgeAttestation(
   sourceChain: string,
   sourceTx: string
 ): Promise<string>
+```
+
+### Pull-Based Attestation Requests
+
+TrustLink supports a **pull-based request flow** where subjects主动向发行者请求证明，而不是等待发行者主动创建。这种模式在以下场景特别有用：
+
+- Subject 希望主动请求 KYC/AML 证明
+- 发行者需要先审查请求再决定是否签发
+- 需要对请求进行工作流控制（批准/拒绝）
+
+#### Request Lifecycle
+
+```
+Subject                  Issuer                   Contract
+  │                         │                        │
+  │──requestAttestation──▶│                         │
+  │   (creates Pending)    │                         │  
+  │                         │                         │
+  │                         │◀─getPendingRequests──│
+  │                         │   (issuer views queue) │
+  │                         │                        │
+  │                         │◀─getAttestationRequest│
+  │                         │   (view single request)│
+  │                         │                        │
+  │                         │◀─getRequestsBySubject │
+  │                         │   (subject's history)  │
+  │                         │                        │
+  │                         │                         │
+  │◀──fulfillRequest───│   (creates attestation)   │
+  │   (attestation ID)   │                         │
+  │                         │                         │
+  │◀──rejectRequest───│    (rejects with reason)   │
+  │                         │                         │
+  │──cancelRequest───▶│     (subject cancels)      │
+```
+
+#### Request Methods
+
+```typescript
+// Subject: Submit a new attestation request to an issuer
+await client.requestAttestation(
+  subject: Keypair,
+  issuer: string,
+  claimType: string,
+  evidenceHash?: string     // Optional SHA-256 hash of supporting docs (64 hex chars)
+): Promise<string>           // Returns request ID
+
+// Issuer: Fulfill a pending request (creates attestation)
+await client.fulfillRequest(
+  issuer: Keypair,
+  requestId: string,
+  expiration?: bigint        // Optional expiration timestamp
+): Promise<string>           // Returns the created attestation ID
+
+// Issuer: Reject a pending request
+await client.rejectRequest(
+  issuer: Keypair,
+  requestId: string,
+  reason?: string            // Optional rejection reason
+): Promise<string>
+
+// Subject: Cancel a pending request
+await client.cancelRequest(
+  subject: Keypair,
+  requestId: string
+): Promise<string>
+
+// Issuer: Clean up expired requests from the pending queue
+await client.cleanupExpiredRequests(issuer: Keypair): Promise<string>
+```
+
+#### Query Methods
+
+```typescript
+// Get a single request by ID
+await client.getAttestationRequest(requestId: string): Promise<AttestationRequest>
+
+// Get pending requests for an issuer (paginated)
+await client.getPendingRequests(
+  issuer: string,
+  start: number,
+  limit: number
+): Promise<AttestationRequest[]>
+
+// Get all requests by a subject (paginated, newest first)
+await client.getRequestsBySubject(
+  subject: string,
+  start: number,
+  limit: number
+): Promise<AttestationRequest[]>
+```
+
+#### Request Status
+
+A request can have one of the following statuses:
+
+- `Pending` - Request is waiting for issuer action
+- `Fulfilled` - Issuer created an attestation (request linked in audit log)
+- `Rejected` - Issuer rejected the request with a reason
+- `Cancelled` - Subject cancelled the request
+- `Expired` - Request TTL (7 days) has passed without action
+
+#### Example
+
+```typescript
+const subject = Keypair.fromSecret("S...");
+
+// 1. Subject requests KYC attestation
+const requestId = await client.requestAttestation(
+  subject,
+  "GAQ...",  // issuer address
+  "KYC_PASSED",
+  "abc123..." // optional evidence hash
+);
+console.log("Request ID:", requestId);
+
+// Later, issuer checks pending requests
+const pending = await client.getPendingRequests("GAQ...", 0, 10);
+console.log(pending.length, "pending requests");
+
+// Issuer fulfills the request
+const issuer = Keypair.fromSecret("S...");
+const attestationId = await client.fulfillRequest(
+  issuer,
+  requestId,
+  BigInt(Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60) // 1 year
+);
+console.log("Attestation created:", attestationId);
+```
+
+### Whitelist Mode
+
+Issuers can enable whitelist mode to restrict attestations to pre-approved subjects only.
+
+```typescript
+// Issuer: Add a subject to the whitelist
+await client.addToWhitelist(issuer: Keypair, subject: string): Promise<string>
+
+// Issuer: Bulk add subjects to the whitelist (max 50)
+await client.bulkAddToWhitelist(issuer: Keypair, subjects: string[]): Promise<string>
+
+// Issuer: Remove a subject from the whitelist
+await client.removeFromWhitelist(issuer: Keypair, subject: string): Promise<string>
+
+// Check if a subject is whitelisted with an issuer
+await client.isWhitelisted(issuer: string, subject: string): Promise<boolean>
+
+// Check if an issuer has whitelist mode enabled
+await client.isWhitelistEnabled(issuer: string): Promise<boolean>
+
+// Issuer: Enable or disable whitelist mode
+await client.setWhitelistEnabled(issuer: Keypair, enabled: boolean): Promise<string>
+```
+
+### Admin Dashboard Settings
+
+```typescript
+// Get the chunk size for batch operations
+await client.getChunkSize(): Promise<number>
+
+// Get the maximum attestations per subject (null = unlimited)
+await client.getMaxAttestationsPerSubject(): Promise<number | null>
+
+// Get whether metadata hash only mode is enabled
+await client.getMetadataHashOnly(): Promise<boolean>
 ```
 
 Example:
