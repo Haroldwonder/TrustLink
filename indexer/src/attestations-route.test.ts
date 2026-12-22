@@ -61,3 +61,52 @@ describe("GET /attestations/:subject route regression", () => {
     expect(call.where).not.toHaveProperty("address");
   });
 });
+
+describe("GET /subjects/:address/claims/:claim_type/valid", () => {
+  it("rejects an expired attestation even when its expiration exceeds the ledger sequence", async () => {
+    const nowSeconds = 1_700_000_000;
+    const expiredExpiration = BigInt(nowSeconds - 1);
+    const ledgerSequence = 1_000_000;
+    expect(expiredExpiration).toBeGreaterThan(BigInt(ledgerSequence));
+
+    const expiredAttestation = {
+      ...makeAttestation("GSUBJECT123"),
+      expiration: expiredExpiration,
+    };
+    const findFirst = jest.fn().mockImplementation(({ where }) => {
+      const expirationFilter = where.OR?.find(
+        (condition: { expiration: null | { gt: bigint } }) => condition.expiration !== null,
+      );
+      if (!expirationFilter || expiredExpiration > expirationFilter.expiration.gt) {
+        return Promise.resolve(expiredAttestation);
+      }
+      return Promise.resolve(null);
+    });
+    const app = buildRestServer({ attestation: { findFirst } } as never);
+    const nowSpy = jest.spyOn(Date, "now").mockReturnValue(nowSeconds * 1000);
+
+    try {
+      const response = await app.inject({
+        method: "GET",
+        url: "/subjects/GSUBJECT123/claims/KYC_PASSED/valid",
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(JSON.parse(response.body)).toEqual({ valid: false });
+      expect(findFirst).toHaveBeenCalledWith({
+        where: {
+          subject: "GSUBJECT123",
+          claimType: "KYC_PASSED",
+          isRevoked: false,
+          OR: [
+            { expiration: null },
+            { expiration: { gt: BigInt(nowSeconds) } },
+          ],
+        },
+      });
+    } finally {
+      nowSpy.mockRestore();
+      await app.close();
+    }
+  });
+});

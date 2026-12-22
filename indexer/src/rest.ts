@@ -66,11 +66,16 @@ export function buildRestServer(db: PrismaClient): FastifyInstance {
   fastify.get<{ Params: { address: string; claim_type: string } }>(
     "/subjects/:address/claims/:claim_type/valid",
     async (req) => {
+      const currentTime = BigInt(Math.floor(Date.now() / 1000));
       const attestation = await db.attestation.findFirst({
         where: {
           subject: req.params.address,
           claimType: req.params.claim_type,
           isRevoked: false,
+          OR: [
+            { expiration: null },
+            { expiration: { gt: currentTime } },
+          ],
         },
       });
       return { valid: !!attestation };
