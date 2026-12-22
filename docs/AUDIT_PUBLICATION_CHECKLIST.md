@@ -170,7 +170,7 @@ This checklist ensures the security audit report is properly published, document
 
 ### Audit Status
 TrustLink underwent a comprehensive security audit by [Audit Firm Name] 
-on [DATE]. The full audit report is available [here](./AUDIT_REPORT.md).
+on [DATE]. The full report will be published as `AUDIT_REPORT.md` once the audit completes.
 
 **Audit Results:**
 - **Critical Findings:** [X] - All resolved ✅
@@ -206,15 +206,12 @@ We will work with you to fix the issue before public disclosure.
 
 ### Markdown Badge
 ```markdown
-[![Security Audit](https://img.shields.io/badge/Audit-Passed%202026-green?style=flat-square)](./AUDIT_REPORT.md)
+Audit status: Pending. Publish the audit badge after the report is approved.
 ```
 
 ### HTML Badge
 ```html
-<a href="./AUDIT_REPORT.md">
-  <img src="https://img.shields.io/badge/Audit-Passed%202026-green?style=flat-square" 
-       alt="Security Audit" />
-</a>
+<!-- Add the approved audit badge and AUDIT_REPORT.md link after the audit completes. -->
 ```
 
 ### Custom Badge File
@@ -259,7 +256,7 @@ Create `docs/audit-badge.svg` in project with custom design:
 ## Related Documentation
 - docs/SECURITY_AUDIT_PROCESS.md - Audit engagement process
 - SECURITY.md - Vulnerability disclosure policy
-- AUDIT_REPORT.md - Full audit report
+- AUDIT_REPORT.md - Full audit report (published once the audit completes)
 - DEPLOYMENT.md - Deployment requirements
 - CHANGELOG.md - Version history
 
