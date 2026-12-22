@@ -1,11 +1,13 @@
 export { TrustLinkClient } from "./client.js";
 export type {
   Attestation,
+  AttestationBundle,
   HasValidClaimBatchResult,
   AttestationOrigin,
   AttestationRequest,
   AttestationStatus,
   AttestationTemplate,
+  AttestationVersionSnapshot,
   AuditAction,
   AuditEntry,
   ClaimTypeInfo,
@@ -13,7 +15,9 @@ export type {
   ContractMetadata,
   Council,
   CouncilProposal,
+  DecayConfig,
   Delegation,
+  DisputeRecord,
   Endorsement,
   ExpirationHook,
   FeeConfig,
@@ -32,6 +36,7 @@ export type {
   TtlConfig,
 } from "./types.js";
 export {
+  DisputeStatus,
   TrustLinkError,
   AlreadyInitializedError,
   NotInitializedError,

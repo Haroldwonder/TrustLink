@@ -252,3 +252,19 @@ export function validateTemplateId(id: string): void {
     throw new TrustLinkValidationError("Template ID cannot be empty");
   }
 }
+
+/**
+ * Validates a bundle ID format.
+ * @param id - The bundle ID to validate
+ * @throws TrustLinkValidationError if the ID is invalid
+ */
+export function validateBundleId(id: string): void {
+  if (!id || typeof id !== "string") {
+    throw new TrustLinkValidationError(`Invalid bundle ID: ${id}`);
+  }
+
+  const trimmed = id.trim();
+  if (trimmed.length === 0) {
+    throw new TrustLinkValidationError("Bundle ID cannot be empty");
+  }
+}

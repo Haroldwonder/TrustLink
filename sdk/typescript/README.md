@@ -421,6 +421,110 @@ const templates = await client.listTemplates(issuerAddress, 0, 20);
 // templates[0].id, templates[0].name, templates[0].claim_type, templates[0].description
 ```
 
+### Attestation Version History
+
+Each time an attestation is amended via `amend_attestation`, the contract saves a
+snapshot of its previous metadata before overwriting it. Use
+`getAttestationHistory(attestationId)` to inspect the superseded versions in order
+(the current metadata lives on the attestation returned by `getAttestation()` and
+is not included in the history array).
+
+```typescript
+const history = await client.getAttestationHistory(attestationId);
+
+for (const snapshot of history) {
+  console.log(
+    `v${snapshot.version}: metadata=${snapshot.metadata} ` +
+    `(amended by ${snapshot.amended_by} at ${snapshot.amended_at})`
+  );
+}
+```
+
+### Confidence Score & Decay Config
+
+```typescript
+// Fetch the current confidence score (0–100), or null if unknown / deleted / not valid
+const score = await client.getConfidenceScore(attestationId);
+
+// Inspect the active decay configuration (defaults apply if not explicitly set)
+const decay = await client.getDecayConfig();
+// { half_life_days: 90, revocation_weight: 50 }
+
+// Check whether an admin has explicitly stored a custom decay configuration
+const isCustom = await client.isDecayConfigSet();
+```
+
+#### How decay affects the confidence score
+
+Only currently `Valid` (non-deleted, non-revoked, non-expired) attestations receive
+a score; all others return `null`.
+
+1. **Base score (0–100)**:
+   - Issuer tier: `Premium` = `90`, `Verified` = `60`, `Basic` or unset = `30`.
+   - Endorsement bonus: `min(endorsement_count * 2, 10)`.
+   - `base_score = tier_score + endorsement_score`.
+2. **Inactivity decay** (controlled by `half_life_days`, default `90`):
+   - Disabled when `half_life_days === 0` (`activity_factor_bps = 10_000`).
+   - Uses a linear approximation based on whole days since the issuer's last
+     issuance: `penalty_bps = min(days_inactive * 5_000 / half_life_days, 10_000)`
+     and `activity_factor_bps = 10_000 - penalty_bps`.
+   - After `half_life_days` of inactivity, the score is halved; after
+     `2 * half_life_days`, it reaches `0`.
+3. **Revocation-ratio decay** (controlled by `revocation_weight`, `0–100`, default `50`):
+   - Disabled when `revocation_weight === 0` or the issuer has `0` total issued
+     attestations (`reputation_factor_bps = 10_000`).
+   - Otherwise: `ratio_bps = min(revocations * 10_000 / total_issued, 10_000)`,
+     `penalty_bps = min(ratio_bps * revocation_weight / 100, 10_000)`, and
+     `reputation_factor_bps = 10_000 - penalty_bps`.
+4. **Final score**:
+   - `Math.floor(Math.floor(base_score * activity_factor_bps / 10_000) * reputation_factor_bps / 10_000)`.
+
+### Disputes
+
+Subjects can dispute attestations raised against them. Resolved dispute records
+remain on-chain as an audit trail (`status` uses numeric `DisputeStatus`
+discriminants: `Open = 0`, `Upheld = 1`, `Rejected = 2`).
+
+```typescript
+import { DisputeStatus } from "@trustlink/sdk";
+
+// Fetch the dispute record for an attestation (or null if none exists)
+const dispute = await client.getDispute(attestationId);
+if (dispute && dispute.status === DisputeStatus.Open) {
+  console.log(`Open dispute: ${dispute.reason}`);
+}
+
+// Verify a subject holds a valid claim with no open dispute
+const validUndisputed = await client.hasValidUndisputedClaim(subject, "KYC_PASSED");
+
+// Verify a subject holds a valid undisputed claim from a specific issuer
+const undisputedFromIssuer = await client.hasUndisputedClaimFrom(
+  subject,
+  "KYC_PASSED",
+  issuerAddress
+);
+```
+
+### Bundles
+
+Bundles group multiple attestations issued atomically under a single `bundleId`.
+
+```typescript
+// Fetch bundle metadata (AttestationBundle)
+const bundle = await client.getBundle(bundleId);
+console.log(bundle.claim_types, bundle.attestation_ids, bundle.all_valid);
+
+// Fetch all Attestation records belonging to a bundle
+const attestations = await client.getBundleAttestations(bundleId);
+
+// Check whether all attestations in the bundle remain valid (none revoked or deleted)
+const valid = await client.isBundleValid(bundleId);
+
+// List bundle IDs created by an issuer or issued to a subject
+const issuerBundleIds = await client.getIssuerBundles(issuerAddress);
+const subjectBundleIds = await client.getSubjectBundles(subjectAddress);
+```
+
 ### Contract Info
 
 ```typescript
@@ -455,12 +559,16 @@ All contract types are exported from the package:
 ```typescript
 import type {
   Attestation,
+  AttestationBundle,
   AttestationStatus,
+  AttestationVersionSnapshot,
   AuditEntry,
   AuditAction,
   ClaimTypeInfo,
   ContractConfig,
   ContractMetadata,
+  DecayConfig,
+  DisputeRecord,
   Endorsement,
   ExpirationHook,
   FeeConfig,
@@ -473,7 +581,7 @@ import type {
   TtlConfig,
 } from "@trustlink/sdk";
 
-import { TrustLinkError } from "@trustlink/sdk";
+import { DisputeStatus, TrustLinkError } from "@trustlink/sdk";
 ```
 
 The `TrustLinkError` enum maps every contract error code to a named constant:
