@@ -35,7 +35,6 @@ Full reference applications demonstrating end-to-end TrustLink usage across diff
 
 | Example | Description | Learn About |
 |---------|-------------|-------------|
-| [**react-app/**](react-app/) | Full dApp UI (Vite + React + TypeScript) | Multi-wallet support, I18n, frontend integration |
 | [**python-verification/**](python-verification/) | Backend verification service (Flask) | Server-side attestation verification, batch processing |
 
 ## Getting Started
@@ -50,7 +49,6 @@ All examples require:
 **Language-specific requirements:**
 - **Rust examples** — [Rust & Cargo](https://rustup.rs), [Soroban CLI](https://soroban.stellar.org/docs/getting-started/setup)
 - **JavaScript examples** — [Node.js](https://nodejs.org) ≥ 18
-- **React example** — [Node.js](https://nodejs.org) ≥ 18, modern browser
 - **Python example** — [Python](https://www.python.org) ≥ 3.9, `pip` or `poetry`
 
 ### Running an Example

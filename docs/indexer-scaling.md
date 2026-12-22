@@ -273,7 +273,7 @@ and a higher `replicaCount` for horizontal scaling.
 
 ## See also
 
-- [ADR-011: GraphQL Schema Federation and Versioning](../adr/ADR-011-schema-federation-versioning.md)
+- [ADR-011: GraphQL Schema Federation and Versioning](./adr/ADR-011-schema-federation-versioning.md)
 - [docs/monitoring.md](./monitoring.md) — alerting and canary deployment
 - [indexer/helm/README.md](../indexer/helm/README.md) — Helm chart reference
 - [indexer/README.md](../indexer/README.md) — general indexer setup
