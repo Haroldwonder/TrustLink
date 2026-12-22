@@ -61,22 +61,22 @@ pub enum ContractErrorCode {
     ProposalCancelled = 30,
     /// Dispute has already been raised for this attestation.
     AlreadyDisputed = 31,
-    /// Metadata does not match required format or constraints.
-    InvalidMetadata = 32,
-    /// Constraint violation for claim type.
-    ConstraintViolation = 33,
-    /// Request has already been processed.
-    RequestAlreadyProcessed = 34,
-    /// Request has expired.
-    RequestExpired = 35,
-    /// Duplicate request.
-    DuplicateRequest = 36,
-    /// Council proposal has already been executed.
-    CouncilProposalExecuted = 37,
-    /// Timelock period has not elapsed yet.
-    TimelockNotReady = 38,
+    /// Attestation is in an invalid state (revoked, deleted, or otherwise cannot be transferred/disputed).
+    InvalidAttestation = 32,
     /// Attestation is not disputed.
-    NotDisputed = 39,
+    NotDisputed = 33,
+    /// Metadata does not match required format or constraints.
+    InvalidMetadata = 34,
+    /// Constraint violation for claim type.
+    ConstraintViolation = 35,
+    /// Source reference string is missing or empty.
+    InvalidSourceReference = 36,
+    /// Request has already been processed.
+    RequestAlreadyProcessed = 37,
+    /// Request has expired.
+    RequestExpired = 38,
+    /// Duplicate request.
+    DuplicateRequest = 39,
     /// Cannot remove the last admin.
     LastAdminCannotBeRemoved = 40,
     /// Invalid fee token.
@@ -85,16 +85,28 @@ pub enum ContractErrorCode {
     CannotDelegateToSelf = 42,
     /// Already approved.
     AlreadyApproved = 43,
-    /// Source reference string is missing or empty.
-    InvalidSourceReference = 44,
+    /// Council proposal has already been executed.
+    CouncilProposalExecuted = 44,
+    /// Timelock period has not elapsed yet.
+    TimelockNotReady = 45,
     /// `chunk_size` passed to `set_chunk_size` is 0 or otherwise out of range.
-    InvalidChunkSize = 45,
+    InvalidChunkSize = 46,
     /// Claim type is not in the registry when registration is required.
     NotRegisteredClaimType = 46,
     /// The caller's `expected_version` argument does not match the contract's currently deployed version, as returned by `get_version()`. Returned by state-changing entry points that opt into the version-guard pattern documented on [`crate::validation::Validation::require_version_match`].
     VersionMismatch = 47,
     /// Feature not yet implemented.
     NotImplemented = 48,
+    /// Operation conflicts with the current state of the contract.
+    ConflictError = 50,
+    /// Issuer has reached the maximum number of pending requests.
+    IssuerPendingRequestLimitExceeded = 52,
+    /// Subject-issuer pair has reached the maximum number of pending requests.
+    SubjectIssuerPendingRequestLimitExceeded = 53,
+    /// Claim type has been deprecated and can no longer be used.
+    ClaimTypeDeprecated = 54,
+    /// Configuration value is invalid.
+    InvalidConfigValue = 55,
     /// Unrecognised contract error code.
     Unknown = 99,
 }
@@ -133,14 +145,14 @@ impl From<u32> for ContractErrorCode {
             29 => Self::LimitExceeded,
             30 => Self::ProposalCancelled,
             31 => Self::AlreadyDisputed,
-            32 => Self::InvalidMetadata,
-            33 => Self::ConstraintViolation,
-            34 => Self::RequestAlreadyProcessed,
-            35 => Self::RequestExpired,
-            36 => Self::DuplicateRequest,
-            37 => Self::CouncilProposalExecuted,
-            38 => Self::TimelockNotReady,
-            39 => Self::NotDisputed,
+            32 => Self::InvalidAttestation,
+            33 => Self::NotDisputed,
+            34 => Self::InvalidMetadata,
+            35 => Self::ConstraintViolation,
+            36 => Self::InvalidSourceReference,
+            37 => Self::RequestAlreadyProcessed,
+            38 => Self::RequestExpired,
+            39 => Self::DuplicateRequest,
             40 => Self::LastAdminCannotBeRemoved,
             41 => Self::InvalidFeeToken,
             42 => Self::CannotDelegateToSelf,
@@ -150,6 +162,11 @@ impl From<u32> for ContractErrorCode {
             46 => Self::NotRegisteredClaimType,
             47 => Self::VersionMismatch,
             48 => Self::NotImplemented,
+            50 => Self::ConflictError,
+            52 => Self::IssuerPendingRequestLimitExceeded,
+            53 => Self::SubjectIssuerPendingRequestLimitExceeded,
+            54 => Self::ClaimTypeDeprecated,
+            55 => Self::InvalidConfigValue,
             _ => Self::Unknown,
         }
     }
@@ -195,23 +212,29 @@ impl ContractErrorCode {
             Self::LimitExceeded => "LimitExceeded",
             Self::ProposalCancelled => "ProposalCancelled",
             Self::AlreadyDisputed => "AlreadyDisputed",
+            Self::InvalidAttestation => "InvalidAttestation",
+            Self::NotDisputed => "NotDisputed",
             Self::InvalidMetadata => "InvalidMetadata",
             Self::ConstraintViolation => "ConstraintViolation",
+            Self::InvalidSourceReference => "InvalidSourceReference",
             Self::RequestAlreadyProcessed => "RequestAlreadyProcessed",
             Self::RequestExpired => "RequestExpired",
             Self::DuplicateRequest => "DuplicateRequest",
-            Self::CouncilProposalExecuted => "CouncilProposalExecuted",
-            Self::TimelockNotReady => "TimelockNotReady",
-            Self::NotDisputed => "NotDisputed",
             Self::LastAdminCannotBeRemoved => "LastAdminCannotBeRemoved",
             Self::InvalidFeeToken => "InvalidFeeToken",
             Self::CannotDelegateToSelf => "CannotDelegateToSelf",
             Self::AlreadyApproved => "AlreadyApproved",
-            Self::InvalidSourceReference => "InvalidSourceReference",
+            Self::CouncilProposalExecuted => "CouncilProposalExecuted",
+            Self::TimelockNotReady => "TimelockNotReady",
             Self::InvalidChunkSize => "InvalidChunkSize",
             Self::NotRegisteredClaimType => "NotRegisteredClaimType",
             Self::VersionMismatch => "VersionMismatch",
             Self::NotImplemented => "NotImplemented",
+            Self::ConflictError => "ConflictError",
+            Self::IssuerPendingRequestLimitExceeded => "IssuerPendingRequestLimitExceeded",
+            Self::SubjectIssuerPendingRequestLimitExceeded => "SubjectIssuerPendingRequestLimitExceeded",
+            Self::ClaimTypeDeprecated => "ClaimTypeDeprecated",
+            Self::InvalidConfigValue => "InvalidConfigValue",
             Self::Unknown => "Unknown",
         }
     }

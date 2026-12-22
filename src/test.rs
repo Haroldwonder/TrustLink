@@ -35,7 +35,7 @@ impl MockBridgeContract {
         let client = TrustLinkContractClient::new(&env, &trustlink_contract);
         let bridge = env.current_contract_address();
 
-        client.bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx)
+        client.bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx, &None)
     }
 }
 
@@ -1025,7 +1025,7 @@ fn test_bridge_attestation_requires_registered_bridge() {
     client.initialize(&admin, &None);
 
     let result =
-        client.try_bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx);
+        client.try_bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx, &None);
 
     assert_eq!(result, Err(Ok(types::Error::Unauthorized)));
 }
@@ -1043,7 +1043,7 @@ fn test_bridge_attestation_stores_source_reference_and_marks_bridged() {
     let source_tx = String::from_str(&env, "0xabc123");
 
     client.register_bridge(&admin, &bridge);
-    let id = client.bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx);
+    let id = client.bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx, &None);
 
     let attestation = client.get_attestation(&id);
     assert_eq!(attestation.issuer, bridge);
@@ -1065,7 +1065,7 @@ fn test_bridge_attestation_rejects_source_chain_too_long() {
     let source_tx = String::from_str(&env, "0xabc123");
 
     client.register_bridge(&admin, &bridge);
-    let result = client.try_bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx);
+    let result = client.try_bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx, &None);
 
     assert_eq!(result, Err(Ok(types::Error::MetadataTooLong)));
 }
@@ -1086,7 +1086,7 @@ fn test_bridge_attestation_rejects_source_tx_too_long() {
     ); // 129 chars
 
     client.register_bridge(&admin, &bridge);
-    let result = client.try_bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx);
+    let result = client.try_bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx, &None);
 
     assert_eq!(result, Err(Ok(types::Error::MetadataTooLong)));
 }
@@ -1104,7 +1104,7 @@ fn test_bridge_attestation_rejects_empty_source_chain() {
     let source_tx = String::from_str(&env, "0xabc123");
 
     client.register_bridge(&admin, &bridge);
-    let result = client.try_bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx);
+    let result = client.try_bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx, &None);
 
     assert_eq!(result, Err(Ok(types::Error::InvalidSourceReference)));
 }
@@ -1122,7 +1122,7 @@ fn test_bridge_attestation_rejects_empty_source_tx() {
     let source_tx = String::from_str(&env, "");
 
     client.register_bridge(&admin, &bridge);
-    let result = client.try_bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx);
+    let result = client.try_bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx, &None);
 
     assert_eq!(result, Err(Ok(types::Error::InvalidSourceReference)));
 }
@@ -1140,7 +1140,7 @@ fn test_bridge_attestation_emits_event() {
     let source_tx = String::from_str(&env, "0xabc123");
 
     client.register_bridge(&admin, &bridge);
-    client.bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx);
+    client.bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx, &None);
 
     let events = env.events().all();
     let (_, topics, data) = events.last().unwrap();
@@ -2014,6 +2014,29 @@ fn test_multisig_expired_proposal_rejected() {
 }
 
 #[test]
+fn test_multisig_cancelled_proposal_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (issuer1, issuer2, issuer3, _, client) = setup_multisig(&env);
+    let subject = Address::generate(&env);
+    let claim_type = String::from_str(&env, "ACCREDITED_INVESTOR");
+
+    let mut required = soroban_sdk::Vec::new(&env);
+    required.push_back(issuer1.clone());
+    required.push_back(issuer2.clone());
+    required.push_back(issuer3.clone());
+
+    let proposal_id = client.propose_attestation(&issuer1, &subject, &claim_type, &required, &2);
+    client.cancel_multisig_proposal(&issuer1, &proposal_id);
+
+    let result = client.try_cosign_attestation(&issuer2, &proposal_id);
+    assert_eq!(result, Err(Ok(types::Error::ProposalCancelled)));
+    assert!(!client.has_valid_claim(&subject, &claim_type));
+    assert!(client.get_multisig_proposal(&proposal_id).cancelled);
+}
+
+#[test]
 fn test_multisig_invalid_threshold_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2596,10 +2619,51 @@ fn test_audit_log_update_expiration_appends_entry() {
     let log = client.get_audit_log(&id);
 
     assert_eq!(log.len(), 2);
+    let updated_entry = log.get(1).unwrap();
+    assert_eq!(updated_entry.action, crate::types::AuditAction::Renewed);
     assert_eq!(
-        log.get(1).unwrap().action,
-        crate::types::AuditAction::Updated
+        updated_entry.details,
+        Some(soroban_sdk::String::from_str(&env, "5184000"))
     );
+}
+
+#[test]
+fn test_renewal_rejects_deleted_attestations_and_expiry_before_valid_from() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(1_000);
+    let (_, issuer, client) = setup(&env);
+    let subject = Address::generate(&env);
+    let claim_type = String::from_str(&env, "KYC_PASSED");
+
+    let pending_id = client.create_attestation_valid_from(
+        &issuer, &subject, &claim_type, &None, &None, &None, &2_000,
+    );
+    let invalid_expiration = client.try_renew_attestation(&issuer, &pending_id, &Some(2_000));
+    assert_eq!(invalid_expiration, Err(Ok(crate::types::Error::InvalidExpiration)));
+
+    let deleted_subject = Address::generate(&env);
+    let deleted_id = client.create_attestation(&issuer, &deleted_subject, &claim_type, &None, &None, &None);
+    client.request_deletion(&deleted_subject, &deleted_id);
+    let deleted_renewal = client.try_renew_attestation(&issuer, &deleted_id, &Some(3_000));
+    assert_eq!(deleted_renewal, Err(Ok(crate::types::Error::InvalidAttestation)));
+}
+
+#[test]
+fn test_issuer_history_page_reads_across_chunk_boundary() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_, issuer, _, client) = setup(&env);
+    let contract_id = client.address.clone();
+
+    env.as_contract(&contract_id, || {
+        let id = String::from_str(&env, "history-id");
+        for _ in 0..51 {
+            crate::storage::Storage::add_issuer_attestation(&env, &issuer, &id);
+        }
+        let page = crate::storage::ChunkedIndex::get_issuer_history_page(&env, &issuer, 49, 3);
+        assert_eq!(page.len(), 2);
+    });
 }
 
 #[test]
@@ -2628,6 +2692,45 @@ fn test_audit_log_is_append_only_across_multiple_actions() {
     assert_eq!(
         log.get(2).unwrap().action,
         crate::types::AuditAction::Revoked
+    );
+}
+
+#[test]
+fn test_audit_log_is_capped() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_, issuer, client) = setup(&env);
+    let contract_id = client.address.clone();
+    let subject = Address::generate(&env);
+    let claim_type = String::from_str(&env, "KYC_PASSED");
+
+    let id = client.create_attestation(&issuer, &subject, &claim_type, &None, &None, &None);
+    let timestamp = env.ledger().timestamp();
+
+    // `create_attestation` already appends one `Created` entry. Append far more
+    // entries than the cap and assert the log never exceeds
+    // `MAX_AUDIT_LOG_ENTRIES` — the oldest entries must be dropped.
+    env.as_contract(&contract_id, || {
+        for _ in 0..(crate::constants::MAX_AUDIT_LOG_ENTRIES + 5) {
+            Storage::append_audit_entry(
+                &env,
+                &id,
+                &AuditEntry {
+                    action: AuditAction::Amended,
+                    actor: issuer.clone(),
+                    timestamp,
+                    details: None,
+                },
+            );
+        }
+    });
+
+    let log = client.get_audit_log(&id);
+    assert_eq!(log.len(), crate::constants::MAX_AUDIT_LOG_ENTRIES as usize);
+    // The most recent entry should be retained.
+    assert_eq!(
+        log.get(log.len() - 1).unwrap().action,
+        crate::types::AuditAction::Amended
     );
 }
 
@@ -2773,8 +2876,9 @@ fn test_health_check_before_initialization() {
     let status = client.health_check();
 
     assert!(!status.initialized);
-    assert!(!status.admin_set);
+    assert!(!status.paused);
     assert_eq!(status.issuer_count, 0);
+    assert_eq!(status.bridge_count, 0);
     assert_eq!(status.total_attestations, 0);
 }
 
@@ -2787,8 +2891,9 @@ fn test_health_check_after_operations() {
     // After init + 1 issuer registered by setup()
     let status = client.health_check();
     assert!(status.initialized);
-    assert!(status.admin_set);
+    assert!(!status.paused);
     assert_eq!(status.issuer_count, 1);
+    assert_eq!(status.bridge_count, 0);
     assert_eq!(status.total_attestations, 0);
 
     // Create two attestations
@@ -2908,7 +3013,7 @@ fn test_attestation_remains_valid_after_issuer_removal() {
 }
 
 #[test]
-fn test_has_valid_claim_true_after_issuer_removal() {
+fn test_has_valid_claim_false_after_issuer_removal() {
     let env = Env::default();
     env.mock_all_auths();
     let (admin, issuer, client) = setup(&env);
@@ -2917,11 +3022,388 @@ fn test_has_valid_claim_true_after_issuer_removal() {
     let claim = String::from_str(&env, "KYC_PASSED");
     client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
 
+    // Sanity: valid while the issuer is registered.
+    assert!(client.has_valid_claim(&subject, &claim));
+
     // Remove the issuer
     client.remove_issuer(&admin, &issuer);
 
-    // has_valid_claim should still return true
+    // Strict behaviour: attestations from non-registered issuers are invalid.
+    assert!(!client.has_valid_claim(&subject, &claim));
+}
+
+#[test]
+fn test_has_valid_claim_from_issuer_false_after_issuer_removal() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, issuer, client) = setup(&env);
+
+    let subject = Address::generate(&env);
+    let claim = String::from_str(&env, "KYC_PASSED");
+    client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+
+    assert!(client.has_valid_claim_from_issuer(&subject, &claim, &issuer));
+
+    client.remove_issuer(&admin, &issuer);
+
+    assert!(!client.has_valid_claim_from_issuer(&subject, &claim, &issuer));
+}
+
+#[test]
+fn test_has_any_claim_false_after_issuer_removal() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, issuer, client) = setup(&env);
+
+    let subject = Address::generate(&env);
+    let claim = String::from_str(&env, "KYC_PASSED");
+    client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+
+    let mut claims = soroban_sdk::Vec::new(&env);
+    claims.push_back(claim.clone());
+    assert!(client.has_any_claim(&subject, &claims));
+
+    client.remove_issuer(&admin, &issuer);
+
+    assert!(!client.has_any_claim(&subject, &claims));
+}
+
+#[test]
+fn test_has_all_claims_false_after_issuer_removal() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, issuer, client) = setup(&env);
+
+    let subject = Address::generate(&env);
+    let claim = String::from_str(&env, "KYC_PASSED");
+    client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+
+    let mut claims = soroban_sdk::Vec::new(&env);
+    claims.push_back(claim.clone());
+    assert!(client.has_all_claims(&subject, &claims));
+
+    client.remove_issuer(&admin, &issuer);
+
+    assert!(!client.has_all_claims(&subject, &claims));
+}
+
+#[test]
+fn test_get_valid_claims_empty_after_issuer_removal() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, issuer, client) = setup(&env);
+
+    let subject = Address::generate(&env);
+    let claim = String::from_str(&env, "KYC_PASSED");
+    client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+
+    assert_eq!(client.get_valid_claims(&subject).len(), 1);
+
+    client.remove_issuer(&admin, &issuer);
+
+    assert_eq!(client.get_valid_claims(&subject).len(), 0);
+}
+
+#[test]
+fn test_get_attestation_by_type_none_after_issuer_removal() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, issuer, client) = setup(&env);
+
+    let subject = Address::generate(&env);
+    let claim = String::from_str(&env, "KYC_PASSED");
+    client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+
+    assert!(client.get_attestation_by_type(&subject, &claim).is_some());
+
+    client.remove_issuer(&admin, &issuer);
+
+    assert!(client.get_attestation_by_type(&subject, &claim).is_none());
+}
+
+#[test]
+fn test_removed_issuer_attestations_do_not_affect_other_issuers() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, issuer, client) = setup(&env);
+    let other_issuer = Address::generate(&env);
+    client.register_issuer(&admin, &other_issuer);
+
+    let subject = Address::generate(&env);
+    let claim = String::from_str(&env, "KYC_PASSED");
+    client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+    env.ledger().set_timestamp(env.ledger().timestamp() + 1);
+    client.create_attestation(&other_issuer, &subject, &claim, &None, &None, &None);
+
+    client.remove_issuer(&admin, &issuer);
+
+    // The remaining registered issuer's attestation keeps the claim valid.
     assert!(client.has_valid_claim(&subject, &claim));
+    assert!(client.has_valid_claim_from_issuer(&subject, &claim, &other_issuer));
+    assert!(!client.has_valid_claim_from_issuer(&subject, &claim, &issuer));
+}
+
+// ── Issue #1507: revoke_all_from_issuer emergency path ───────────────────────
+
+#[test]
+fn test_revoke_all_from_issuer_revokes_every_attestation() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, issuer, client) = setup(&env);
+
+    let claim = String::from_str(&env, "KYC_PASSED");
+    let subject1 = Address::generate(&env);
+    let subject2 = Address::generate(&env);
+    let id1 = client.create_attestation(&issuer, &subject1, &claim, &None, &None, &None);
+    env.ledger().set_timestamp(env.ledger().timestamp() + 1);
+    let id2 = client.create_attestation(&issuer, &subject2, &claim, &None, &None, &None);
+
+    let revoked = client.revoke_all_from_issuer(&admin, &issuer);
+    assert_eq!(revoked, 2);
+
+    assert!(client.get_attestation(&id1).revoked);
+    assert!(client.get_attestation(&id2).revoked);
+    assert!(!client.has_valid_claim(&subject1, &claim));
+    assert!(!client.has_valid_claim(&subject2, &claim));
+}
+
+#[test]
+fn test_revoke_all_from_issuer_works_after_issuer_removal() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, issuer, client) = setup(&env);
+
+    let subject = Address::generate(&env);
+    let claim = String::from_str(&env, "KYC_PASSED");
+    let id = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+
+    client.remove_issuer(&admin, &issuer);
+
+    let revoked = client.revoke_all_from_issuer(&admin, &issuer);
+    assert_eq!(revoked, 1);
+    assert!(client.get_attestation(&id).revoked);
+}
+
+#[test]
+fn test_revoke_all_from_issuer_is_admin_only() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (_, issuer, client) = setup(&env);
+
+    let subject = Address::generate(&env);
+    let claim = String::from_str(&env, "KYC_PASSED");
+    client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+
+    let attacker = Address::generate(&env);
+    let result = client.try_revoke_all_from_issuer(&attacker, &issuer);
+    assert_eq!(result, Err(Ok(Error::Unauthorized)));
+}
+
+#[test]
+fn test_revoke_all_from_issuer_with_no_attestations_returns_zero() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, issuer, client) = setup(&env);
+
+    let revoked = client.revoke_all_from_issuer(&admin, &issuer);
+    assert_eq!(revoked, 0);
+}
+
+// ── Issue #1519: admin setter bounds ─────────────────────────────────────────
+
+#[test]
+fn test_set_multisig_ttl_bounds() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, _, client) = setup(&env);
+
+    // min - 1 (zero) rejected
+    let result = client.try_set_multisig_ttl(&admin, &0);
+    assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+
+    // min accepted
+    client.set_multisig_ttl(&admin, &1);
+    assert_eq!(client.get_multisig_ttl(), 1);
+
+    // max accepted
+    client.set_multisig_ttl(&admin, &crate::constants::MAX_MULTISIG_TTL_DAYS);
+    assert_eq!(client.get_multisig_ttl(), crate::constants::MAX_MULTISIG_TTL_DAYS);
+
+    // max + 1 rejected
+    let result = client.try_set_multisig_ttl(&admin, &(crate::constants::MAX_MULTISIG_TTL_DAYS + 1));
+    assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+}
+
+#[test]
+fn test_set_chunk_size_bounds() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, _, client) = setup(&env);
+
+    // min - 1 (zero) rejected
+    let result = client.try_set_chunk_size(&admin, &0);
+    assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+
+    // min accepted
+    client.set_chunk_size(&admin, &1);
+    assert_eq!(client.get_chunk_size(), 1);
+
+    // max accepted
+    client.set_chunk_size(&admin, &crate::constants::MAX_CHUNK_SIZE);
+    assert_eq!(client.get_chunk_size(), crate::constants::MAX_CHUNK_SIZE);
+
+    // max + 1 rejected
+    let result = client.try_set_chunk_size(&admin, &(crate::constants::MAX_CHUNK_SIZE + 1));
+    assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+}
+
+#[test]
+fn test_set_limits_bounds() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, _, client) = setup(&env);
+
+    // zero per-issuer rejected
+    let result = client.try_set_limits(&admin, &0, &10);
+    assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+
+    // zero per-subject rejected
+    let result = client.try_set_limits(&admin, &10, &0);
+    assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+
+    // min accepted
+    client.set_limits(&admin, &1, &1);
+    let limits = client.get_limits();
+    assert_eq!(limits.max_attestations_per_issuer, 1);
+    assert_eq!(limits.max_attestations_per_subject, 1);
+
+    // max accepted
+    client.set_limits(
+        &admin,
+        &crate::constants::MAX_ATTESTATIONS_PER_ISSUER,
+        &crate::constants::MAX_ATTESTATIONS_PER_SUBJECT,
+    );
+    let limits = client.get_limits();
+    assert_eq!(limits.max_attestations_per_issuer, crate::constants::MAX_ATTESTATIONS_PER_ISSUER);
+    assert_eq!(limits.max_attestations_per_subject, crate::constants::MAX_ATTESTATIONS_PER_SUBJECT);
+
+    // max + 1 rejected
+    let result = client.try_set_limits(
+        &admin,
+        &(crate::constants::MAX_ATTESTATIONS_PER_ISSUER + 1),
+        &10,
+    );
+    assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+    let result = client.try_set_limits(
+        &admin,
+        &10,
+        &(crate::constants::MAX_ATTESTATIONS_PER_SUBJECT + 1),
+    );
+    assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+}
+
+#[test]
+fn test_set_decay_config_bounds() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, _, client) = setup(&env);
+
+    // revocation_weight > 100 rejected
+    let result = client.try_set_decay_config(&admin, &30, &101);
+    assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+
+    // revocation_weight == 100 accepted
+    client.set_decay_config(&admin, &30, &100);
+    let cfg = client.get_decay_config();
+    assert_eq!(cfg.revocation_weight, 100);
+
+    // half_life_days == 0 rejected
+    let result = client.try_set_decay_config(&admin, &0, &50);
+    assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+
+    // half_life_days max accepted, max + 1 rejected
+    client.set_decay_config(&admin, &crate::constants::MAX_DECAY_HALF_LIFE_DAYS, &50);
+    let result = client.try_set_decay_config(
+        &admin,
+        &(crate::constants::MAX_DECAY_HALF_LIFE_DAYS + 1),
+        &50,
+    );
+    assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+}
+
+#[test]
+fn test_set_rate_limit_bounds() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, issuer, client) = setup(&env);
+
+    // zero rejected
+    let result = client.try_set_rate_limit(&admin, &issuer, &0);
+    assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+
+    // min accepted
+    client.set_rate_limit(&admin, &issuer, &1);
+    assert_eq!(client.get_rate_limit(&issuer), 1);
+
+    // max accepted
+    client.set_rate_limit(&admin, &issuer, &crate::constants::MAX_RATE_LIMIT);
+    assert_eq!(client.get_rate_limit(&issuer), crate::constants::MAX_RATE_LIMIT);
+
+    // max + 1 rejected
+    let result = client.try_set_rate_limit(&admin, &issuer, &(crate::constants::MAX_RATE_LIMIT + 1));
+    assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+}
+
+#[test]
+fn test_set_rate_limit_for_claim_type_bounds() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, issuer, client) = setup(&env);
+    let claim = String::from_str(&env, "KYC_PASSED");
+
+    // zero rejected
+    let result = client.try_set_rate_limit_for_claim_type(&admin, &issuer, &claim, &0);
+    assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+
+    // min accepted
+    client.set_rate_limit_for_claim_type(&admin, &issuer, &claim, &1);
+
+    // max accepted
+    client.set_rate_limit_for_claim_type(
+        &admin,
+        &issuer,
+        &claim,
+        &crate::constants::MAX_RATE_LIMIT,
+    );
+
+    // max + 1 rejected
+    let result = client.try_set_rate_limit_for_claim_type(
+        &admin,
+        &issuer,
+        &claim,
+        &(crate::constants::MAX_RATE_LIMIT + 1),
+    );
+    assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+}
+
+#[test]
+fn test_set_council_timelock_delay_bounds() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, _, client) = setup(&env);
+
+    // max accepted
+    client.set_council_timelock_delay(&admin, &crate::constants::MAX_TIMELOCK_SECS);
+    assert_eq!(client.get_council_timelock_delay(), crate::constants::MAX_TIMELOCK_SECS);
+
+    // max + 1 rejected
+    let result =
+        client.try_set_council_timelock_delay(&admin, &(crate::constants::MAX_TIMELOCK_SECS + 1));
+    assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+
+    // min accepted
+    client.set_council_timelock_delay(&admin, &0);
+    assert_eq!(client.get_council_timelock_delay(), 0);
 }
 
 #[test]
@@ -3415,6 +3897,21 @@ mod ttl_tests {
         );
     }
 
+    #[test]
+    fn test_initialize_rejects_invalid_ttl_days() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        for bad_days in [0u32, u32::MAX] {
+            let contract_id = env.register_contract(None, TrustLinkContract);
+            let client = TrustLinkContractClient::new(&env, &contract_id);
+            let admin = Address::generate(&env);
+
+            let result = client.try_initialize(&admin, &Some(bad_days));
+            assert_eq!(result, Err(Ok(Error::InvalidConfigValue)));
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Issuer metadata TTL
     // -------------------------------------------------------------------------
@@ -3571,6 +4068,21 @@ mod request_tests {
         assert_eq!(att.subject, subject);
         assert_eq!(att.claim_type, claim);
         assert!(!att.revoked);
+    }
+
+    #[test]
+    fn test_fulfill_request_audit_entry_references_request_id() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (_, issuer, subject, client) = setup(&env);
+
+        let claim = String::from_str(&env, "KYC");
+        let req_id = client.request_attestation(&subject, &issuer, &claim);
+        let att_id = client.fulfill_request(&issuer, &req_id, &None);
+
+        let log = client.get_audit_log(&att_id);
+        assert_eq!(log.len(), 1);
+        assert_eq!(log.get(0).unwrap().details, Some(req_id));
     }
 
     #[test]
@@ -4720,6 +5232,45 @@ fn test_ttl_refreshed_on_revocation() {
     assert_eq!(client.get_issuer_attestations(&issuer, &0, &(max + 1)).len(), max);
 }
 
+#[test]
+fn test_long_lived_attestation_survives_default_ttl() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register_contract(None, TrustLinkContract);
+    let client = TrustLinkContractClient::new(env, &contract_id);
+    let admin = Address::generate(&env);
+    let issuer = Address::generate(&env);
+    let subject = Address::generate(&env);
+    // Short default TTL (1 day) so entries that are not expiry-extended would
+    // be archived shortly after creation.
+    client.initialize(&admin, &Some(1u32));
+    client.register_issuer(&admin, &issuer);
+
+    let claim = String::from_str(&env, "KYC_PASSED");
+    // One-year expiration: the expiry-aware extension must keep the record and
+    // its indexes live well past the 1-day default TTL.
+    let expiration = env.ledger().timestamp() + 365 * crate::constants::SECS_PER_DAY;
+    let id = client.create_attestation(
+        &issuer,
+        &subject,
+        &claim,
+        &Some(expiration),
+        &None,
+        &None,
+    );
+
+    // Advance the ledger past the default TTL window.
+    advance_ledger(&env, 2 * crate::constants::DAY_IN_LEDGERS);
+
+    // The attestation record must still be readable.
+    assert!(client.get_attestation(&id).is_ok(), "attestation must not be archived");
+    // The subject index must still list it (pages stay full unless end of index).
+    let page = client.get_subject_attestations(&subject, &0, &10);
+    assert_eq!(page.len(), 1, "subject index must still contain the attestation");
+    assert_eq!(page.get(0).expect("sole id"), id);
+}
+
 // ── Pause: all write operations blocked ──────────────────────────────────────
 
 #[cfg(test)]
@@ -4785,7 +5336,7 @@ mod pause_tests {
         client.register_bridge(&admin, &bridge);
         client.pause(&admin);
 
-        let result = client.try_bridge_attestation(&bridge, &subject, &claim, &chain, &tx);
+        let result = client.try_bridge_attestation(&bridge, &subject, &claim, &chain, &tx, &None);
         assert_eq!(result, Err(Ok(Error::ContractPaused)));
         assert_eq!(client.get_subject_attestations(&subject, &0, &10).len(), 0);
     }
@@ -5534,6 +6085,75 @@ mod issuer_tier_tests {
         client.set_issuer_tier(&admin, &issuer, &types::IssuerTier::Basic);
         assert_eq!(client.get_issuer_tier(&issuer), Some(types::IssuerTier::Basic));
     }
+
+    /// Revoked attestations have no score, even from a Premium issuer.
+    #[test]
+    fn test_confidence_score_none_for_revoked() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (admin, issuer, client) = setup(&env);
+        let subject = Address::generate(&env);
+        let claim = String::from_str(&env, "KYC_PASSED");
+        client.set_issuer_tier(&admin, &issuer, &types::IssuerTier::Premium);
+
+        let id = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+        assert_eq!(client.get_confidence_score(&id), Some(90));
+
+        client.revoke_attestation(&issuer, &id, &None);
+        assert_eq!(client.get_confidence_score(&id), None);
+    }
+
+    /// Expired attestations have no score.
+    #[test]
+    fn test_confidence_score_none_for_expired() {
+        use soroban_sdk::testutils::Ledger;
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set_timestamp(1_000);
+        let (_, issuer, client) = setup(&env);
+        let subject = Address::generate(&env);
+        let claim = String::from_str(&env, "KYC_PASSED");
+
+        let id = client.create_attestation(&issuer, &subject, &claim, &Some(2_000), &None, &None);
+        assert_eq!(client.get_confidence_score(&id), Some(30));
+
+        env.ledger().set_timestamp(2_000);
+        assert_eq!(client.get_confidence_score(&id), None);
+    }
+
+    /// Pending attestations (valid_from in the future) have no score.
+    #[test]
+    fn test_confidence_score_none_for_pending() {
+        use soroban_sdk::testutils::Ledger;
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set_timestamp(1_000);
+        let (_, issuer, client) = setup(&env);
+        let subject = Address::generate(&env);
+        let claim = String::from_str(&env, "KYC_PASSED");
+
+        let id = client.create_attestation_valid_from(
+            &issuer, &subject, &claim, &None, &None, &None, &1_500,
+        );
+        assert_eq!(client.get_confidence_score(&id), None);
+
+        env.ledger().set_timestamp(1_500);
+        assert_eq!(client.get_confidence_score(&id), Some(30));
+    }
+
+    /// Deleted attestations have no score, so the call does not confirm they exist.
+    #[test]
+    fn test_confidence_score_none_for_deleted() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (_, issuer, client) = setup(&env);
+        let subject = Address::generate(&env);
+        let claim = String::from_str(&env, "KYC_PASSED");
+
+        let id = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+        client.request_deletion(&subject, &id);
+        assert_eq!(client.get_confidence_score(&id), None);
+    }
 }
 
 // ── valid_from / Pending lifecycle tests ─────────────────────────────────────
@@ -5765,10 +6385,10 @@ mod valid_from_lifecycle {
         assert!(!client.has_valid_claim(&subject, &claim));
     }
 
-    // ── 9. Revoked pending attestation stays Pending (revoked check is after) ─
+    // ── 9. Revocation takes precedence over pending activation ───────────────
 
     #[test]
-    fn test_pending_takes_priority_over_revoked() {
+    fn test_revoked_takes_priority_over_pending() {
         let env = Env::default();
         env.mock_all_auths();
         env.ledger().set_timestamp(1000);
@@ -5783,11 +6403,11 @@ mod valid_from_lifecycle {
         // Revoke while still pending
         client.revoke_attestation(&issuer, &id, &None);
 
-        // get_status checks valid_from first, so it should still be Pending
+        // Revocation permanently takes precedence over future activation.
         assert_eq!(
             client.get_attestation_status(&id),
-            types::AttestationStatus::Pending,
-            "Pending takes priority over Revoked per get_status ordering"
+            types::AttestationStatus::Revoked,
+            "Revoked takes priority over Pending"
         );
     }
 
@@ -6467,6 +7087,35 @@ fn test_create_attestation_from_template_indexed_like_regular() {
     // Must appear in issuer index
     let issuer_atts = client.get_issuer_attestations(&issuer, &0, &10);
     assert!(issuer_atts.contains(&att_id));
+}
+
+#[test]
+fn test_create_attestation_from_template_fails_when_paused() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (admin, issuer, client) = setup(&env);
+
+    env.ledger().set_timestamp(1_000_000u64);
+
+    let template = types::AttestationTemplate {
+        claim_type: String::from_str(&env, "KYC"),
+        default_expiration_days: None,
+        metadata_template: None,
+    };
+    let tmpl_id = String::from_str(&env, "t1");
+    client.create_template(&issuer, &tmpl_id, &template);
+
+    client.pause(&admin);
+
+    let subject = Address::generate(&env);
+    let result = client.try_create_attestation_from_template(
+        &issuer,
+        &tmpl_id,
+        &subject,
+        &None,
+        &None,
+    );
+    assert_eq!(result, Err(Ok(Error::ContractPaused)));
 }
 
 // ============================================================================
@@ -7252,6 +7901,84 @@ mod gdpr_deletion_tests {
         let result = client.try_request_deletion(&other, &id);
         assert_eq!(result, Err(Ok(Error::Unauthorized)));
     }
+
+    #[test]
+    fn get_subject_attestations_returns_full_pages_skipping_deleted() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (_, issuer, subject, client) = setup(&env);
+
+        let claim = String::from_str(&env, "KYC_PASSED");
+        let id0 = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+        let id1 = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+        let id2 = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+        let id3 = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+        let id4 = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+        let id5 = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+        let id6 = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+        // Deleted the 2nd and 5th entries so an un-fixed implementation would
+        // return short pages and cause clients to stop paginating early.
+        client.request_deletion(&subject, &id1);
+        client.request_deletion(&subject, &id4);
+
+        // Underlying index: [id0, ~id1, id2, id3, ~id4, id5, id6]
+        // Filtered (non-deleted):                     [id0, id2, id3, id5, id6]
+        // Page 0, limit 3 -> id0, id2, id3 (full page despite deletions).
+        let page1 = client.get_subject_attestations(&subject, &0, &3);
+        assert_eq!(page1.len(), 3, "first page must be full despite mid-index deletions");
+        assert_eq!(page1.get(0).expect("id0"), id0);
+        assert_eq!(page1.get(1).expect("id2"), id2);
+        assert_eq!(page1.get(2).expect("id3"), id3);
+
+        // Page 3, limit 3 -> id5, id6 (short page: end of filtered index).
+        let page2 = client.get_subject_attestations(&subject, &3, &3);
+        assert_eq!(page2.len(), 2, "last page returns only the remaining items");
+        assert_eq!(page2.get(0).expect("id5"), id5);
+        assert_eq!(page2.get(1).expect("id6"), id6);
+
+        // Page 5, limit 3 -> empty because end of filtered index was reached.
+        let page3 = client.get_subject_attestations(&subject, &5, &3);
+        assert_eq!(page3.len(), 0, "past end returns empty page");
+    }
+
+    #[test]
+    fn get_issuer_attestations_returns_full_pages_skipping_deleted() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (_, issuer, subject, client) = setup(&env);
+
+        let claim = String::from_str(&env, "KYC_PASSED");
+        let id0 = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+        let id1 = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+        let id2 = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+        let id3 = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+        let id4 = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+        let id5 = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+        let id6 = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
+        // Delete the 2nd and 5th entries so an un-fixed implementation would
+        // return short pages and cause clients to stop paginating early.
+        client.request_deletion(&subject, &id1);
+        client.request_deletion(&subject, &id4);
+
+        // Underlying index: [id0, ~id1, id2, id3, ~id4, id5, id6]
+        // Filtered (non-deleted):                     [id0, id2, id3, id5, id6]
+        // Page 0, limit 3 -> id0, id2, id3 (full page despite deletions).
+        let page1 = client.get_issuer_attestations(&issuer, &0, &3);
+        assert_eq!(page1.len(), 3, "first page must be full despite mid-index deletions");
+        assert_eq!(page1.get(0).expect("id0"), id0);
+        assert_eq!(page1.get(1).expect("id2"), id2);
+        assert_eq!(page1.get(2).expect("id3"), id3);
+
+        // Page 3, limit 3 -> id5, id6 (short page: end of filtered index).
+        let page2 = client.get_issuer_attestations(&issuer, &3, &3);
+        assert_eq!(page2.len(), 2, "last page returns only the remaining items");
+        assert_eq!(page2.get(0).expect("id5"), id5);
+        assert_eq!(page2.get(1).expect("id6"), id6);
+
+        // Page 5, limit 3 -> empty because end of filtered index was reached.
+        let page3 = client.get_issuer_attestations(&issuer, &5, &3);
+        assert_eq!(page3.len(), 0, "past end returns empty page");
+    }
 }
 
 // Issue #325 — Delegation lifecycle tests
@@ -7343,7 +8070,75 @@ mod delegation_tests {
         let claim = String::from_str(&env, "KYC_PASSED");
 
         let result = client.try_delegate_claim_type(&issuer, &issuer, &claim, &None);
-        assert_eq!(result, Err(Ok(Error::CannotDelegateToSelf)));
+        assert_eq!(result, Err(Ok(Error::Unauthorized)));
+    }
+
+    #[test]
+    fn cannot_delegate_while_paused() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (admin, issuer, delegate, _, client) = setup(&env);
+        let claim = String::from_str(&env, "KYC_PASSED");
+
+        client.pause(&admin);
+        let result = client.try_delegate_claim_type(&issuer, &delegate, &claim, &None);
+        assert_eq!(result, Err(Ok(Error::ContractPaused)));
+    }
+
+    #[test]
+    fn cannot_delegate_invalid_claim_type() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (_, issuer, delegate, _, client) = setup(&env);
+        let claim = String::from_str(&env, "");
+
+        let result = client.try_delegate_claim_type(&issuer, &delegate, &claim, &None);
+        assert_eq!(result, Err(Ok(Error::InvalidClaimType)));
+    }
+
+    #[test]
+    fn cannot_delegate_to_admin_or_bridge() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (admin, issuer, _, _, client) = setup(&env);
+        let claim = String::from_str(&env, "KYC_PASSED");
+        let bridge = Address::generate(&env);
+        client.register_bridge(&admin, &bridge);
+
+        let result = client.try_delegate_claim_type(&issuer, &admin, &claim, &None);
+        assert_eq!(result, Err(Ok(Error::Unauthorized)));
+        let result = client.try_delegate_claim_type(&issuer, &bridge, &claim, &None);
+        assert_eq!(result, Err(Ok(Error::Unauthorized)));
+    }
+
+    #[test]
+    fn overwriting_delegation_emits_update_event() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (_, issuer, delegate, _, client) = setup(&env);
+        let claim = String::from_str(&env, "KYC_PASSED");
+
+        let topic0s = |env: &Env| -> soroban_sdk::Vec<soroban_sdk::Symbol> {
+            let mut out = soroban_sdk::Vec::new(env);
+            for (_, topic, _) in env.events().all().iter() {
+                let sym: Result<soroban_sdk::Symbol, _> =
+                    soroban_sdk::TryFromVal::try_from_val(env, &topic.get(0).unwrap());
+                if let Ok(sym) = sym {
+                    out.push_back(sym);
+                }
+            }
+            out
+        };
+
+        client.delegate_claim_type(&issuer, &delegate, &claim, &None);
+        let first = topic0s(&env);
+        assert!(first.contains(soroban_sdk::symbol_short!("del_crtd")));
+        assert!(!first.contains(soroban_sdk::symbol_short!("del_upd")));
+
+        client.delegate_claim_type(&issuer, &delegate, &claim, &None);
+        let second = topic0s(&env);
+        assert!(second.contains(soroban_sdk::symbol_short!("del_upd")));
+        assert!(!second.contains(soroban_sdk::symbol_short!("del_crtd")));
     }
 
     #[test]
@@ -9035,7 +9830,7 @@ mod timelock_tests {
         client.execute_council_action(&admin1, &proposal_id);
 
         let result = client.try_execute_council_action(&admin1, &proposal_id);
-        assert_eq!(result, Err(Ok(Error::CouncilProposalExecuted)));
+        assert_eq!(result, Err(Ok(Error::ProposalFinalized)));
     }
 
     #[test]
@@ -10189,6 +10984,28 @@ fn test_contract_config_fields_persistence() {
     let config = client.get_config();
     assert!(config.require_registered_claim_type == false || config.require_registered_claim_type == true);
     assert!(config.metadata_hash_only == false || config.metadata_hash_only == true);
+}
+
+#[test]
+fn test_contract_config_snapshot_tracks_live_fee_and_ttl() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register_contract(None, TrustLinkContract);
+    let client = TrustLinkContractClient::new(&env, &contract_id);
+    let admin = Address::generate(&env);
+    let collector = Address::generate(&env);
+
+    client.initialize(&admin, &Some(45));
+    client.set_require_registered_claim_type(&admin, &true);
+    client.set_fee(&admin, &120_i128, &collector, &None);
+
+    let config = client.get_config();
+    assert_eq!(config.contract_version, String::from_str(&env, "1.0.0"));
+    assert_eq!(config.fee_config.attestation_fee, 120_i128);
+    assert_eq!(config.fee_config.fee_collector, collector);
+    assert_eq!(config.ttl_config.ttl_days, 45);
+    assert!(!config.contract_description.is_empty());
 }
 
 #[test]
@@ -12186,6 +13003,38 @@ fn test_get_bundle_attestations_all_share_bundle_id() {
     }
 }
 
+#[test]
+fn test_bundle_with_duplicate_claim_types_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, issuer, client) = setup(&env);
+    let subject = Address::generate(&env);
+
+    let claim_types = soroban_sdk::Vec::from_array(
+        &env,
+        [
+            String::from_str(&env, "KYC_PASSED"),
+            String::from_str(&env, "ACCREDITED_INVESTOR"),
+            String::from_str(&env, "KYC_PASSED"),
+        ],
+    );
+
+    let result = client.try_create_attestation_bundle(
+        &issuer,
+        &subject,
+        &claim_types,
+        &None,
+        &None,
+        &None,
+    );
+    assert_eq!(result, Err(Ok(Error::DuplicateAttestation)));
+
+    // Nothing was written.
+    assert_eq!(client.get_subject_bundles(&subject).len(), 0);
+    assert_eq!(client.get_issuer_bundles(&issuer).len(), 0);
+}
+
 // ══════════════════════════════════════════════════════════════════════════════
 // Property-based tests for attestation ID stability
 // ══════════════════════════════════════════════════════════════════════════════
@@ -12194,6 +13043,15 @@ fn test_get_bundle_attestations_all_share_bundle_id() {
 mod attestation_id_stability_property_tests {
     use super::*;
     use proptest::prelude::*;
+    use soroban_sdk::testutils::EnvTestConfig;
+
+    /// `Env` that does not write a `test_snapshots/` file when dropped. Every
+    /// proptest case creates its own `Env`, so snapshots would be numerous and random.
+    fn env_without_snapshots() -> Env {
+        Env::new_with_config(EnvTestConfig {
+            capture_snapshot_at_drop: false,
+        })
+    }
 
     // Feature: attestation-id-stability, Property 1: Output format invariant
     proptest! {
@@ -12204,7 +13062,7 @@ mod attestation_id_stability_property_tests {
             claim_type_str in "[a-zA-Z_]{1,20}",
             timestamp in 1000u64..1_000_000_000u64,
         ) {
-            let env = Env::default();
+            let env = env_without_snapshots();
             let issuer = Address::from_string(&String::from_str(&env, &hex::encode(&issuer_bytes)));
             let subject = Address::from_string(&String::from_str(&env, &hex::encode(&subject_bytes)));
             let claim_type = String::from_str(&env, &claim_type_str);
@@ -12229,7 +13087,7 @@ mod attestation_id_stability_property_tests {
             source_tx_str in "[0-9a-f]{8}",
             timestamp in 1000u64..1_000_000_000u64,
         ) {
-            let env = Env::default();
+            let env = env_without_snapshots();
             let bridge = Address::from_string(&String::from_str(&env, &hex::encode(&bridge_bytes)));
             let subject = Address::from_string(&String::from_str(&env, &hex::encode(&subject_bytes)));
             let claim_type = String::from_str(&env, &claim_type_str);
@@ -12256,7 +13114,7 @@ mod attestation_id_stability_property_tests {
             claim_type_str in "[a-zA-Z_]{1,20}",
             timestamp in 1000u64..1_000_000_000u64,
         ) {
-            let env = Env::default();
+            let env = env_without_snapshots();
             let issuer = Address::from_string(&String::from_str(&env, &hex::encode(&issuer_bytes)));
             let subject = Address::from_string(&String::from_str(&env, &hex::encode(&subject_bytes)));
             let claim_type = String::from_str(&env, &claim_type_str);
@@ -12279,7 +13137,7 @@ mod attestation_id_stability_property_tests {
             source_tx_str in "[0-9a-f]{8}",
             timestamp in 1000u64..1_000_000_000u64,
         ) {
-            let env = Env::default();
+            let env = env_without_snapshots();
             let bridge = Address::from_string(&String::from_str(&env, &hex::encode(&bridge_bytes)));
             let subject = Address::from_string(&String::from_str(&env, &hex::encode(&subject_bytes)));
             let claim_type = String::from_str(&env, &claim_type_str);
@@ -12296,4 +13154,638 @@ mod attestation_id_stability_property_tests {
             assert_eq!(id1, id2);
         }
     }
+}
+
+// ── Issuer tier tests ─────────────────────────────────────────────────────────
+
+#[test]
+fn test_issuer_tier_initialized_to_basic() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let issuer = Address::generate(&env);
+    let (_, client) = create_test_contract(&env);
+
+    client.initialize(&admin);
+    client.register_issuer(&admin, &issuer);
+
+    let tier = client.get_issuer_tier(&issuer);
+    assert_eq!(tier, Some(types::IssuerTier::Basic));
+}
+
+#[test]
+fn test_set_issuer_tier() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let issuer = Address::generate(&env);
+    let (_, client) = create_test_contract(&env);
+
+    client.initialize(&admin);
+    client.register_issuer(&admin, &issuer);
+
+    client.set_issuer_tier(&admin, &issuer, types::IssuerTier::Premium);
+    let tier = client.get_issuer_tier(&issuer);
+    assert_eq!(tier, Some(types::IssuerTier::Premium));
+
+    client.set_issuer_tier(&admin, &issuer, types::IssuerTier::Advanced);
+    let tier = client.get_issuer_tier(&issuer);
+    assert_eq!(tier, Some(types::IssuerTier::Advanced));
+}
+
+#[test]
+fn test_issuer_tier_event_emitted() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let issuer = Address::generate(&env);
+    let (contract_id, client) = create_test_contract(&env);
+
+    client.initialize(&admin);
+    client.register_issuer(&admin, &issuer);
+    client.set_issuer_tier(&admin, &issuer, types::IssuerTier::Premium);
+
+    let iss_tier_sym = soroban_sdk::symbol_short!("iss_tier");
+    let found = env.events().all().iter().any(|(id, topics, _)| {
+        *id == contract_id && topics.get(0).map(|v| v.shallow_eq(&iss_tier_sym.to_val())).unwrap_or(false)
+    });
+    assert!(found, "expected iss_tier event to be emitted");
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3)")]
+fn test_set_issuer_tier_unauthorized() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let other = Address::generate(&env);
+    let issuer = Address::generate(&env);
+    let (_, client) = create_test_contract(&env);
+
+    client.initialize(&admin);
+    client.register_issuer(&admin, &issuer);
+
+    // Non-admin trying to set tier should panic
+    client.set_issuer_tier(&other, &issuer, types::IssuerTier::Premium);
+}
+
+#[test]
+fn test_get_issuer_tier_unregistered_returns_none() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let issuer = Address::generate(&env);
+    let (_, client) = create_test_contract(&env);
+
+    client.initialize(&admin);
+    // Don't register the issuer
+
+    // get_issuer_tier returns None for an address with no stored tier.
+    assert_eq!(client.get_issuer_tier(&issuer), None);
+}
+
+// ── Issue #1506: bridge deregistration ───────────────────────────────────────
+
+#[test]
+fn test_remove_bridge_round_trip() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+    let bridge = Address::generate(&env);
+
+    client.register_bridge(&admin, &bridge);
+    assert!(client.is_bridge(&bridge));
+    assert!(client.get_bridges().iter().any(|b| b == bridge));
+
+    client.remove_bridge(&admin, &bridge);
+    assert!(!client.is_bridge(&bridge));
+    assert!(!client.get_bridges().iter().any(|b| b == bridge));
+}
+
+#[test]
+fn test_removed_bridge_attestation_unauthorized() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+    let bridge = Address::generate(&env);
+    let subject = Address::generate(&env);
+    let claim_type = String::from_str(&env, "KYC_PASSED");
+    let source_chain = String::from_str(&env, "ethereum");
+    let source_tx = String::from_str(&env, "0xabc123");
+
+    client.register_bridge(&admin, &bridge);
+    client.remove_bridge(&admin, &bridge);
+
+    let result = client.try_bridge_attestation(
+        &bridge,
+        &subject,
+        &claim_type,
+        &source_chain,
+        &source_tx,
+        &None,
+    );
+    assert_eq!(result, Err(Ok(types::Error::Unauthorized)));
+}
+
+#[test]
+fn test_remove_bridge_unauthorized() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+    let bridge = Address::generate(&env);
+    let wrong_admin = Address::generate(&env);
+
+    client.register_bridge(&admin, &bridge);
+
+    let result = client.try_remove_bridge(&wrong_admin, &bridge);
+    assert_eq!(result, Err(Ok(types::Error::Unauthorized)));
+    assert!(client.is_bridge(&bridge));
+}
+
+#[test]
+fn test_remove_bridge_unknown() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+    let bridge = Address::generate(&env);
+
+    let result = client.try_remove_bridge(&admin, &bridge);
+    assert_eq!(result, Err(Ok(types::Error::NotFound)));
+}
+
+#[test]
+fn test_register_bridge_paused() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+    let bridge = Address::generate(&env);
+
+    client.pause(&admin);
+
+    let result = client.try_register_bridge(&admin, &bridge);
+    assert_eq!(result, Err(Ok(types::Error::ContractPaused)));
+    assert!(!client.is_bridge(&bridge));
+}
+
+#[test]
+fn test_register_bridge_emits_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+    let bridge = Address::generate(&env);
+    let timestamp = 1234567890u64;
+    env.ledger().set_timestamp(timestamp);
+
+    client.register_bridge(&admin, &bridge);
+
+    let events = env.events().all();
+    let mut found_event = false;
+    for (_, topic, data) in events {
+        let topic0: soroban_sdk::Symbol =
+            soroban_sdk::TryFromVal::try_from_val(&env, &topic.get(0).unwrap()).unwrap();
+        if topic0 == soroban_sdk::symbol_short!("brg_reg") {
+            let topic1: Address =
+                soroban_sdk::TryFromVal::try_from_val(&env, &topic.get(1).unwrap()).unwrap();
+            let event_data: (Address, u64) =
+                soroban_sdk::TryFromVal::try_from_val(&env, &data).unwrap();
+
+            assert_eq!(topic1, bridge);
+            assert_eq!(event_data.0, admin);
+            assert_eq!(event_data.1, timestamp);
+            found_event = true;
+            break;
+        }
+    }
+    assert!(found_event, "brg_reg event not found");
+}
+
+#[test]
+fn test_remove_bridge_emits_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+    let bridge = Address::generate(&env);
+    client.register_bridge(&admin, &bridge);
+
+    let timestamp = 1234567890u64;
+    env.ledger().set_timestamp(timestamp);
+
+    client.remove_bridge(&admin, &bridge);
+
+    let events = env.events().all();
+    let mut found_event = false;
+    for (_, topic, data) in events {
+        let topic0: soroban_sdk::Symbol =
+            soroban_sdk::TryFromVal::try_from_val(&env, &topic.get(0).unwrap()).unwrap();
+        if topic0 == soroban_sdk::symbol_short!("brg_rem") {
+            let topic1: Address =
+                soroban_sdk::TryFromVal::try_from_val(&env, &topic.get(1).unwrap()).unwrap();
+            let event_data: (Address, u64) =
+                soroban_sdk::TryFromVal::try_from_val(&env, &data).unwrap();
+
+            assert_eq!(topic1, bridge);
+            assert_eq!(event_data.0, admin);
+            assert_eq!(event_data.1, timestamp);
+            found_event = true;
+            break;
+        }
+    }
+    assert!(found_event, "brg_rem event not found");
+}
+
+// ── Issue #1518: admin config setters emit cfg_set events ────────────────────
+
+/// Assert that a `cfg_set` event was emitted for `key` with the given admin.
+fn assert_cfg_set_event(env: &Env, key: &str, admin: &Address) {
+    let key_sym = soroban_sdk::Symbol::new(env, key);
+    let mut found = false;
+    for (_, topic, data) in env.events().all() {
+        let topic0: soroban_sdk::Symbol =
+            soroban_sdk::TryFromVal::try_from_val(env, &topic.get(0).unwrap()).unwrap();
+        if topic0 != soroban_sdk::symbol_short!("cfg_set") {
+            continue;
+        }
+        let topic1: soroban_sdk::Symbol =
+            soroban_sdk::TryFromVal::try_from_val(env, &topic.get(1).unwrap()).unwrap();
+        if topic1 != key_sym {
+            continue;
+        }
+        let event_admin: Address =
+            soroban_sdk::TryFromVal::try_from_val(env, &data).unwrap();
+        assert_eq!(&event_admin, admin);
+        found = true;
+        break;
+    }
+    assert!(found, "cfg_set event for key {} not found", key);
+}
+
+#[test]
+fn test_set_fee_emits_cfg_set_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+    let token = register_test_token(&env, &admin);
+    let collector = Address::generate(&env);
+
+    client.set_fee(&admin, &100, &token, &collector);
+    assert_cfg_set_event(&env, "fee", &admin);
+}
+
+#[test]
+fn test_set_rate_limit_emits_cfg_set_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+
+    client.set_rate_limit(&admin, &1_000);
+    assert_cfg_set_event(&env, "rate_limit", &admin);
+}
+
+#[test]
+fn test_set_rate_limit_for_claim_type_emits_cfg_set_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+    let claim = String::from_str(&env, "KYC_PASSED");
+
+    client.set_rate_limit_for_claim_type(&admin, &claim, &1_000);
+    assert_cfg_set_event(&env, "rate_limit_ct", &admin);
+}
+
+#[test]
+fn test_set_limits_emits_cfg_set_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+
+    client.set_limits(&admin, &10, &100, &1_000);
+    assert_cfg_set_event(&env, "limits", &admin);
+}
+
+#[test]
+fn test_set_chunk_size_emits_cfg_set_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+
+    client.set_chunk_size(&admin, &50);
+    assert_cfg_set_event(&env, "chunk_size", &admin);
+}
+
+#[test]
+fn test_set_decay_config_emits_cfg_set_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+
+    client.set_decay_config(&admin, &Some(1_000), &Some(500));
+    assert_cfg_set_event(&env, "decay", &admin);
+}
+
+#[test]
+fn test_set_council_timelock_delay_emits_cfg_set_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+
+    client.set_council_timelock_delay(&admin, &1_000);
+    assert_cfg_set_event(&env, "timelock", &admin);
+}
+
+#[test]
+fn test_set_registered_claim_type_emits_cfg_set_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+
+    client.set_registered_claim_type(&admin, &true);
+    assert_cfg_set_event(&env, "req_claim_type", &admin);
+}
+
+#[test]
+fn test_set_metadata_hash_only_emits_cfg_set_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+
+    client.set_metadata_hash_only(&admin, &true);
+    assert_cfg_set_event(&env, "meta_hash_only", &admin);
+}
+
+#[test]
+fn test_set_claim_type_constraints_emits_cfg_set_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+    let claim = String::from_str(&env, "KYC_PASSED");
+
+    client.set_claim_type_constraints(&admin, &claim, &None, &None);
+    assert_cfg_set_event(&env, "claim_constraints", &admin);
+}
+
+#[test]
+fn test_set_multisig_ttl_emits_cfg_set_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+
+    client.set_multisig_ttl(&admin, &1_000);
+    assert_cfg_set_event(&env, "multisig_ttl", &admin);
+}
+
+// ── Issue #1509: bridge revocation and expiry ─────────────────────────────────
+
+#[test]
+fn test_bridge_can_revoke_its_own_attestation() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+    let bridge = Address::generate(&env);
+    let subject = Address::generate(&env);
+    let claim_type = String::from_str(&env, "KYC_PASSED");
+    let source_chain = String::from_str(&env, "ethereum");
+    let source_tx = String::from_str(&env, "0xabc123");
+
+    client.register_bridge(&admin, &bridge);
+    let id = client.bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx, &None);
+
+    // Bridge should be able to revoke its own bridged attestation
+    client.revoke_attestation(&bridge, &id, &None);
+    let attestation = client.get_attestation(&id);
+    assert!(attestation.revoked);
+}
+
+#[test]
+fn test_bridged_attestation_stores_expiration() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+    let bridge = Address::generate(&env);
+    let subject = Address::generate(&env);
+    let claim_type = String::from_str(&env, "KYC_PASSED");
+    let source_chain = String::from_str(&env, "ethereum");
+    let source_tx = String::from_str(&env, "0xdef456");
+    let expiry: u64 = env.ledger().timestamp() + 86_400 * 30; // 30 days
+
+    client.register_bridge(&admin, &bridge);
+    let id = client.bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx, &Some(expiry));
+
+    let attestation = client.get_attestation(&id);
+    assert_eq!(attestation.expiration, Some(expiry));
+}
+
+#[test]
+fn test_bridged_attestation_without_expiration_is_none() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+    let bridge = Address::generate(&env);
+    let subject = Address::generate(&env);
+    let claim_type = String::from_str(&env, "KYC_PASSED");
+    let source_chain = String::from_str(&env, "ethereum");
+    let source_tx = String::from_str(&env, "0xghi789");
+
+    client.register_bridge(&admin, &bridge);
+    let id = client.bridge_attestation(&bridge, &subject, &claim_type, &source_chain, &source_tx, &None);
+
+    let attestation = client.get_attestation(&id);
+    assert_eq!(attestation.expiration, None);
+}
+
+// ── Issue #1512: remove_issuer clears tier ────────────────────────────────────
+
+#[test]
+fn test_reregistered_issuer_starts_at_basic_tier() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, issuer, client) = setup(&env);
+
+    // Elevate to Premium
+    client.set_issuer_tier(&admin, &issuer, types::IssuerTier::Premium);
+    assert_eq!(client.get_issuer_tier(&issuer), Some(types::IssuerTier::Premium));
+
+    // Remove the issuer
+    client.remove_issuer(&admin, &issuer);
+
+    // Re-register — IssuerTier key is cleared so it starts at Basic again.
+    client.register_issuer(&admin, &issuer);
+    assert_eq!(client.get_issuer_tier(&issuer), Some(types::IssuerTier::Basic));
+}
+
+// ── Issue #1520: version derives from CARGO_PKG_VERSION ──────────────────────
+
+#[test]
+fn test_initialized_version_equals_cargo_pkg_version() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let (_, client) = create_test_contract(&env);
+    client.initialize(&admin, &None);
+
+    let version = client.get_version();
+    let expected = String::from_str(&env, env!("CARGO_PKG_VERSION"));
+    assert_eq!(version, expected);
+}
+
+// ── Issue #1521: health_check returns paused and accurate issuer_count ────────
+
+#[test]
+fn test_health_check_reflects_paused_state() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, _, client) = setup(&env);
+
+    let status = client.health_check();
+    assert!(!status.paused);
+
+    client.pause(&admin);
+    let status = client.health_check();
+    assert!(status.paused);
+
+    client.unpause(&admin);
+    let status = client.health_check();
+    assert!(!status.paused);
+}
+
+#[test]
+fn test_health_check_issuer_count_reflects_removal() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, issuer, client) = setup(&env);
+
+    let status = client.health_check();
+    assert_eq!(status.issuer_count, 1);
+
+    client.remove_issuer(&admin, &issuer);
+    let status = client.health_check();
+    assert_eq!(status.issuer_count, 0);
+}
+
+// ── ClaimTypeStatus storage tests (Issue: push_str fix) ─────────────────────
+
+/// Round-trip the status through Storage directly, verifying:
+/// 1. Default is Active when nothing has been set.
+/// 2. Setting Deprecated is reflected on get.
+/// 3. Setting Active again reverts the value.
+/// 4. The status key does NOT collide with the ClaimTypeInfo record stored
+///    under StorageKey::ClaimType for the same claim type string.
+#[test]
+fn test_storage_claim_type_status_roundtrip_and_no_collision() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, _, client) = setup(&env);
+    let contract_id = client.address.clone();
+
+    env.as_contract(&contract_id, || {
+        let claim_type = String::from_str(&env, "KYC_PASSED");
+
+        // 1. Default is Active.
+        assert_eq!(
+            crate::storage::Storage::get_claim_type_status(&env, &claim_type),
+            crate::types::ClaimTypeStatus::Active,
+        );
+
+        // 2. Persist Deprecated.
+        crate::storage::Storage::set_claim_type_status(
+            &env,
+            &claim_type,
+            crate::types::ClaimTypeStatus::Deprecated,
+        );
+        assert_eq!(
+            crate::storage::Storage::get_claim_type_status(&env, &claim_type),
+            crate::types::ClaimTypeStatus::Deprecated,
+        );
+
+        // 3. Revert to Active.
+        crate::storage::Storage::set_claim_type_status(
+            &env,
+            &claim_type,
+            crate::types::ClaimTypeStatus::Active,
+        );
+        assert_eq!(
+            crate::storage::Storage::get_claim_type_status(&env, &claim_type),
+            crate::types::ClaimTypeStatus::Active,
+        );
+
+        // 4. ClaimTypeInfo stored under StorageKey::ClaimType is unaffected by
+        //    writing the status key (no collision between the two keys).
+        let info = crate::types::ClaimTypeInfo {
+            claim_type: claim_type.clone(),
+            description: String::from_str(&env, "KYC check"),
+        };
+        crate::storage::Storage::set_claim_type(&env, &info);
+        // Flip status to Deprecated; the ClaimTypeInfo must still be readable.
+        crate::storage::Storage::set_claim_type_status(
+            &env,
+            &claim_type,
+            crate::types::ClaimTypeStatus::Deprecated,
+        );
+        let fetched = crate::storage::Storage::get_claim_type(&env, &claim_type)
+            .expect("ClaimTypeInfo must survive a status write");
+        assert_eq!(fetched.description, String::from_str(&env, "KYC check"));
+        // And the status must still read Deprecated.
+        assert_eq!(
+            crate::storage::Storage::get_claim_type_status(&env, &claim_type),
+            crate::types::ClaimTypeStatus::Deprecated,
+        );
+    });
+}
+
+/// Verify the contract-level `set_claim_type_status` enforces the status:
+/// attestation creation is blocked when a claim type is Deprecated.
+#[test]
+fn test_deprecated_claim_type_blocks_attestation() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (admin, issuer, client) = setup(&env);
+    let subject = Address::generate(&env);
+    let claim_type = String::from_str(&env, "DEPRECATED_CLAIM");
+
+    // Require registered claim types so the status check is active.
+    client.set_require_registered_claim_type(&admin, &true);
+
+    // Register the claim type (initialises status to Active).
+    client.register_claim_type(&admin, &claim_type, &String::from_str(&env, "Will be deprecated"));
+
+    // Attestation creation works before deprecation.
+    client.create_attestation(&issuer, &subject, &claim_type, &None, &None, &None);
+
+    // Deprecate the claim type.
+    client.set_claim_type_status(&admin, &claim_type, &crate::types::ClaimTypeStatus::Deprecated);
+
+    // Subsequent attestation creation must fail.
+    let result = client.try_create_attestation(&issuer, &subject, &claim_type, &None, &None, &None);
+    assert!(result.is_err(), "creating an attestation under a deprecated claim type must return an error");
 }

@@ -16,7 +16,7 @@ make test
 cargo test
 ```
 
-Snapshots are **always** regenerated on every test run — there is no flag to disable this. If the regenerated files are identical to the committed ones, `git status` shows no changes and everything is fine.
+Snapshots are regenerated on every test run. Property tests and benchmarks are the exception: they build their `Env` with `capture_snapshot_at_drop: false` (see `env_without_snapshots()`), because their output is nondeterministic or carries no signal. Do the same in any new property test or benchmark. If the regenerated files are identical to the committed ones, `git status` shows no changes and everything is fine.
 
 ## When to update snapshots
 

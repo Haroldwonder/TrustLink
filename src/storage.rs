@@ -2,98 +2,142 @@
 //!
 //! Single point of contact between contract logic and on-chain storage.
 
-use crate::constants::{DAY_IN_LEDGERS, DEFAULT_INSTANCE_LIFETIME};
+use crate::constants::{DAY_IN_LEDGERS, DEFAULT_INSTANCE_LIFETIME, MAX_AUDIT_LOG_ENTRIES, MAX_VERSION_HISTORY};
 use crate::types::{
-    AdminCouncil, Attestation, AttestationRequest, AttestationTemplate, AttestationVersionSnapshot,
-    AuditEntry, ClaimTypeConstraints, ClaimTypeInfo, CouncilProposal, DecayConfig, Delegation,
-    DisputeRecord, Endorsement, Error, ExpirationHook, FeeConfig, GlobalStats, IssuerMetadata,
-    IssuerStats, IssuerTier, MultiSigProposal, PendingAdminTransfer, RateLimitConfig,
-    StorageLimits, TtlConfig,
+    AdminCouncil, Attestation, AttestationBundle, AttestationRequest, AttestationTemplate,
+    AttestationVersionSnapshot, AuditEntry, ClaimTypeConstraints, ClaimTypeInfo, CouncilProposal,
+    DecayConfig, Delegation, DisputeRecord, Endorsement, Error, ExpirationHook, FeeConfig,
+    GlobalStats, IssuerMetadata, IssuerStats, IssuerTier, MultiSigProposal, PendingAdminTransfer,
+    RateLimitConfig, StorageLimits, TtlConfig,
 };
 use soroban_sdk::{contracttype, Address, Env, String, Vec};
 
 #[contracttype]
 pub enum StorageKey {
+    // Core configuration and admin
     AdminCouncil,
     Version,
     FeeConfig,
     TtlConfig,
     ContractConfig,
+    
+    // Issuer registry  
     Issuer(Address),
-    Bridge(Address),
-    /// Ordered list of all registered bridge addresses.
-    BridgeList,
-    Attestation(String),
-    SubjectAttestations(Address),
-    IssuerAttestations(Address),
     IssuerMetadata(Address),
-    SubjectAttestationChunk(Address, u32),
-    IssuerAttestationChunk(Address, u32),
-    ClaimType(String),
-    ClaimTypeList,
-    /// Constraints for a specific claim type.
-    ClaimTypeConstraints(String),
-    /// Per-claim-type attestation count across all issuers.
-    ClaimTypeCount(String),
-    /// Per-claim-type minimum issuance interval (rate limit).
-    ClaimTypeRateLimit(String),
-    IssuerList,
     IssuerTier(Address),
     IssuerStats(Address),
-    GlobalStats,
-    ExpirationHook(Address),
-    Endorsements(String),
-    /// Index of attestation IDs endorsed by a given endorser.
-    EndorserIndex(Address),
-    IssuerWhitelistMode(Address),
-    /// Version history for an attestation (Vec<AttestationVersionSnapshot>).
+    IssuerList,
+    
+    // Bridge management
+    Bridge(Address),
+    BridgeList,
+    
+    // Attestations
+    Attestation(String),
     AttestationHistory(String),
-    /// Whitelist entry for a (issuer, subject) pair.
-    IssuerWhitelist(Address, Address),
-    /// Audit log entries for an attestation.
     AuditLog(String),
-    /// Multi-sig proposal keyed by proposal ID.
-    MultiSigProposal(String),
-    /// Admin council proposal keyed by proposal ID.
-    CouncilProposal(u32),
-    /// Monotonic counter for admin council proposal IDs.
-    ProposalCounter,
-    /// An attestation request record.
-    AttestationRequest(String),
-    IssuerPendingRequests(Address),
-    /// Contract paused flag.
+    ValidAttestations(Address),
+    
+    // Chunked indexes for paginated queries
+    SubjectAttestationChunk(Address, u32),
+    IssuerAttestationChunk(Address, u32),
+    
+    // Attestation collections (flat lists)
+    SubjectAttestations(Address),
+    IssuerAttestations(Address),
+    
+    // Claim type registry and constraints
+    ClaimType(String),
+    ClaimTypeList,
+    ClaimTypeConstraints(String),
+    ClaimTypeCount(String),
+    ClaimTypeRateLimit(String),
+    
+    // Whitelist mode
+    IssuerWhitelistMode(Address),
+    IssuerWhitelist(Address, Address),
+    
+    // Global state
+    GlobalStats,
     Paused,
-    /// Ordered list of proposal IDs for a subject (for list_open_proposals).
-    ProposalIndex(Address),
-    /// Last attestation issuance timestamp per issuer (across all claim types).
     LastIssuanceTime(Address),
+    ExpirationHook(Address),
+    
+    // Multi-sig proposals
+    MultiSigProposal(String),
+    ProposalIndex(Address),
+    
+    // Council governance
+    CouncilProposal(u32),
+    ProposalCounter,
+    
+    // Attestation requests (grouped under RequestKey to stay within the
+    // `#[contracttype]` enum's 50-variant limit).
+    Request(RequestKey),
+    
+    // Bundles
+    AttestationBundle(String),
+    IssuerBundles(Address),
+    SubjectBundles(Address),
+    
+    // Admin transfer
+    PendingAdminTransfer,
+    
+    // Templates
+    AttestationTemplate(Address, String),
+    AttestationTemplateList(Address),
+    
+    // Delegations
+    Delegation(Address, Address, String),
+    DelegatorIndex(Address),
+    
+    // Disputes
+    Dispute(String),
+    IssuerRevocations(Address),
+    
     /// Bundle of infrequently-changed, contract-wide singleton settings
     /// (multisig TTL, rate limit config, decay config, council timelock delay,
     /// storage limits). Consolidated into one key to stay within the
-    /// `#[contracttype]` enum's 50-variant limit — see `MiscConfig`.
+    /// `#[contracttype]` enum's 50-variant limit.
     MiscConfig,
-    /// Bundle metadata keyed by bundle ID.
-    AttestationBundle(String),
-    /// List of bundles created by an issuer.
-    IssuerBundles(Address),
-    /// List of bundles issued to a subject.
-    SubjectBundles(Address),
-    /// Pending two-step admin transfer.
-    PendingAdminTransfer,
-    /// Attestation template keyed by (issuer, template_id).
-    AttestationTemplate(Address, String),
-    /// Ordered list of template IDs for a given issuer.
-    AttestationTemplateList(Address),
-    /// Index of valid attestation IDs for a subject (optimised lookup).
-    ValidAttestations(Address),
-    /// Delegation record keyed by (delegator, delegate, claim_type).
-    Delegation(Address, Address, String),
-    /// Index of active delegations for a delegator.
-    DelegatorIndex(Address),
-    /// Active dispute record for an attestation.
-    Dispute(String),
-    /// Cumulative revocation count for an issuer (used in confidence scoring).
-    IssuerRevocations(Address),
+    
+    // Endorsements and indexes
+    Endorsements(String),
+    EndorserIndex(Address),
+}
+
+/// Sub-key enum for attestation-request storage. Grouped under
+/// `StorageKey::Request(RequestKey)` so the four request-related keys count
+/// as a single `StorageKey` variant, keeping the enum within Soroban's
+/// 50-variant `#[contracttype]` limit.
+///
+/// **Migration note:** existing on-chain keys written before this grouping
+/// used the top-level variants `StorageKey::AttestationRequest`,
+/// `StorageKey::IssuerPendingRequests`, `StorageKey::SubjectPendingRequests`,
+/// and `StorageKey::RequestNonce`. Any live contract state stored under those
+/// old keys will not be reachable via the new `StorageKey::Request(…)` path
+/// and must be migrated at upgrade time if continuity is required.
+#[contracttype]
+#[derive(Clone)]
+pub enum RequestKey {
+    /// Primary request record. Key param: request ID string.
+    Attestation(String),
+    /// Ordered list of open request IDs for an issuer. Key param: issuer `Address`.
+    IssuerPending(Address),
+    /// Ordered list of open request IDs for a subject. Key param: subject `Address`.
+    SubjectPending(Address),
+    /// Per-subject nonce counter for unique request IDs. Key param: subject `Address`.
+    Nonce(Address),
+}
+
+/// Composite key mapping a bridge source transaction to the attestation it
+/// created. Stored as a separate `contracttype` struct so it doesn't count
+/// against the `StorageKey` enum variant limit (#1510).
+#[contracttype]
+#[derive(Clone)]
+pub struct BridgedSourceKey {
+    pub source_chain: String,
+    pub source_tx: String,
 }
 
 /// Composite key for per-issuer-per-claim-type last issuance timestamps.
@@ -104,6 +148,29 @@ pub enum StorageKey {
 pub struct ClaimTypeIssuanceKey {
     pub issuer: Address,
     pub claim_type: String,
+}
+
+/// Dedicated key for per-claim-type enabled/disabled status.
+/// Stored as a separate `contracttype` struct (instead of a `StorageKey`
+/// variant) so it cannot collide with the `StorageKey::ClaimType` data key
+/// that holds the `ClaimTypeInfo` record for the same claim type string.
+#[contracttype]
+#[derive(Clone)]
+pub struct ClaimTypeStatusKey {
+    pub claim_type: String,
+}
+
+#[contracttype]
+#[derive(Clone)]
+struct IssuerHistoryChunkKey {
+    issuer: Address,
+    chunk_index: u32,
+}
+
+#[contracttype]
+#[derive(Clone)]
+struct IssuerHistoryLengthKey {
+    issuer: Address,
 }
 
 /// Bundle of infrequently-changed, contract-wide singleton settings, stored
@@ -153,7 +220,8 @@ fn get_ttl_lifetime(env: &Env) -> u32 {
         .instance()
         .get::<StorageKey, TtlConfig>(&StorageKey::TtlConfig)
     {
-        DAY_IN_LEDGERS * config.ttl_days
+        let ttl_days = config.ttl_days.min(crate::constants::MAX_TTL_DAYS).max(1);
+        DAY_IN_LEDGERS.saturating_mul(ttl_days)
     } else {
         DEFAULT_INSTANCE_LIFETIME
     }
@@ -272,10 +340,24 @@ impl Storage {
         env.storage().persistent().has(&StorageKey::Issuer(address.clone()))
     }
 
+    /// Add `issuer` to the registry and refresh its TTL. Also initialize with Basic tier.
     pub fn add_issuer(env: &Env, issuer: &Address) {
         let key = StorageKey::Issuer(issuer.clone());
         let ttl = get_ttl_lifetime(env);
         env.storage().persistent().set(&key, &true);
+        env.storage().persistent().extend_ttl(&key, DEFAULT_INSTANCE_LIFETIME, DEFAULT_INSTANCE_LIFETIME);
+
+        let metadata = crate::types::IssuerMetadata {
+            name: String::from_str(env, ""),
+            url: String::from_str(env, ""),
+            description: String::from_str(env, ""),
+        };
+        let metadata_key = StorageKey::IssuerMetadata(issuer.clone());
+        env.storage().persistent().set(&metadata_key, &metadata);
+        env.storage().persistent().extend_ttl(&metadata_key, DEFAULT_INSTANCE_LIFETIME, DEFAULT_INSTANCE_LIFETIME);
+        // Explicitly initialise to Basic so get_issuer_tier always returns Some(...)
+        // for a registered issuer — the Some/None distinction mirrors is_issuer.
+        Self::set_issuer_tier(env, issuer, &crate::types::IssuerTier::Basic);
         env.storage().persistent().extend_ttl(&key, ttl, ttl);
         // Maintain ordered IssuerList
         let mut list = Self::get_issuer_list(env);
@@ -292,19 +374,19 @@ impl Storage {
 
     pub fn remove_issuer(env: &Env, issuer: &Address) {
         env.storage().persistent().remove(&StorageKey::Issuer(issuer.clone()));
-        // Remove from IssuerList
-        let existing = Self::get_issuer_list(env);
-        let mut updated = Vec::new(env);
-        for addr in existing.iter() {
-            if &addr != issuer {
-                updated.push_back(addr);
-            }
-        }
-        let list_key = StorageKey::IssuerList;
-        let ttl = get_ttl_lifetime(env);
-        env.storage().persistent().set(&list_key, &updated);
-        env.storage().persistent().extend_ttl(&list_key, ttl, ttl);
+        env.storage().persistent().remove(&StorageKey::IssuerMetadata(issuer.clone()));
+        // Clear tier so a re-registered issuer always starts at Basic.
+        env.storage().persistent().remove(&StorageKey::IssuerTier(issuer.clone()));
+        // Clear rate-limit state so stale timestamps don't carry over.
+        env.storage().persistent().remove(&StorageKey::LastIssuanceTime(issuer.clone()));
+        // Clear whitelist mode; subjects whitelisted for this address are
+        // not deleted here (they are per-subject rows) but become unreachable
+        // because is_issuer returns false. An admin can clean them manually.
+        env.storage().persistent().remove(&StorageKey::IssuerWhitelistMode(issuer.clone()));
+        // IssuerStats and IssuerRevocations are intentionally retained for
+        // reputation history: the counts are still meaningful after removal.
     }
+
 
     pub fn get_issuer_list(env: &Env) -> Vec<Address> {
         env.storage()
@@ -315,6 +397,20 @@ impl Storage {
 
     pub fn is_bridge(env: &Env, address: &Address) -> bool {
         env.storage().persistent().has(&StorageKey::Bridge(address.clone()))
+    }
+
+    pub fn is_source_bridged(env: &Env, source_chain: &String, source_tx: &String) -> bool {
+        let key = BridgedSourceKey { source_chain: source_chain.clone(), source_tx: source_tx.clone() };
+        env.storage().persistent().has(&key)
+    }
+
+    /// Record that this source transaction produced `attestation_id`, so a
+    /// later relay of the same transaction is rejected (#1510).
+    pub fn set_source_bridged(env: &Env, source_chain: &String, source_tx: &String, attestation_id: &String) {
+        let key = BridgedSourceKey { source_chain: source_chain.clone(), source_tx: source_tx.clone() };
+        let ttl = get_ttl_lifetime(env);
+        env.storage().persistent().set(&key, attestation_id);
+        env.storage().persistent().extend_ttl(&key, ttl, ttl);
     }
 
     pub fn add_bridge(env: &Env, bridge: &Address) {
@@ -332,6 +428,22 @@ impl Storage {
         list.push_back(bridge.clone());
         let list_key = StorageKey::BridgeList;
         env.storage().persistent().set(&list_key, &list);
+        env.storage().persistent().extend_ttl(&list_key, ttl, ttl);
+    }
+
+    pub fn remove_bridge(env: &Env, bridge: &Address) {
+        env.storage().persistent().remove(&StorageKey::Bridge(bridge.clone()));
+        // Filter the address out of the ordered BridgeList so it stays consistent.
+        let ttl = get_ttl_lifetime(env);
+        let list = Self::get_bridge_list(env);
+        let mut updated = Vec::new(env);
+        for existing in list.iter() {
+            if &existing != bridge {
+                updated.push_back(existing);
+            }
+        }
+        let list_key = StorageKey::BridgeList;
+        env.storage().persistent().set(&list_key, &updated);
         env.storage().persistent().extend_ttl(&list_key, ttl, ttl);
     }
 
@@ -393,6 +505,7 @@ impl Storage {
         list.push_back(attestation_id.clone());
         env.storage().persistent().set(&key, &list);
         env.storage().persistent().extend_ttl(&key, ttl, ttl);
+        ChunkedIndex::append_issuer_history(env, issuer, attestation_id);
     }
 
     /// Append multiple attestation IDs to the issuer index in a single write.
@@ -411,10 +524,27 @@ impl Storage {
         }
         env.storage().persistent().set(&key, &list);
         env.storage().persistent().extend_ttl(&key, ttl, ttl);
+        ChunkedIndex::append_issuer_history_bulk(env, issuer, attestation_ids);
     }
 
     pub fn remove_issuer_attestation(env: &Env, issuer: &Address, attestation_id: &String) {
+        // Remove from the chunked index (primary listing path).
         ChunkedIndex::remove_issuer(env, issuer, attestation_id);
+
+        // Also remove from the legacy flat IssuerAttestations list so that the
+        // per-issuer limit check, get_issuer_attestation_count, and the expiring /
+        // revocation-list queries never count revoked attestations.
+        let key = StorageKey::IssuerAttestations(issuer.clone());
+        let ttl = get_ttl_lifetime(env);
+        let list = Self::get_issuer_attestations(env, issuer);
+        let mut updated = Vec::new(env);
+        for id in list.iter() {
+            if &id != attestation_id {
+                updated.push_back(id);
+            }
+        }
+        env.storage().persistent().set(&key, &updated);
+        env.storage().persistent().extend_ttl(&key, ttl, ttl);
     }
 
     /// Persist `metadata` for `issuer` and refresh its TTL.
@@ -448,6 +578,22 @@ impl Storage {
         env.storage().persistent().get(&StorageKey::ClaimType(claim_type.clone()))
     }
 
+    pub fn get_claim_type_status(env: &Env, claim_type: &String) -> crate::types::ClaimTypeStatus {
+        let key = ClaimTypeStatusKey { claim_type: claim_type.clone() };
+        env.storage()
+            .instance()
+            .get(&key)
+            .unwrap_or(crate::types::ClaimTypeStatus::Active)
+    }
+
+    pub fn set_claim_type_status(env: &Env, claim_type: &String, status: crate::types::ClaimTypeStatus) {
+        let key = ClaimTypeStatusKey { claim_type: claim_type.clone() };
+        env.storage().instance().set(&key, &status);
+        env.storage()
+            .instance()
+            .extend_ttl(DEFAULT_INSTANCE_LIFETIME, DEFAULT_INSTANCE_LIFETIME);
+    }
+
     pub fn get_claim_type_list(env: &Env) -> Vec<String> {
         env.storage().persistent().get(&StorageKey::ClaimTypeList).unwrap_or(Vec::new(env))
     }
@@ -462,6 +608,10 @@ impl Storage {
 
     pub fn get_claim_type_constraints(env: &Env, claim_type: &String) -> Option<crate::types::ClaimTypeConstraints> {
         env.storage().persistent().get(&StorageKey::ClaimTypeConstraints(claim_type.clone()))
+    }
+
+    pub fn remove_claim_type_constraints(env: &Env, claim_type: &String) {
+        env.storage().persistent().remove(&StorageKey::ClaimTypeConstraints(claim_type.clone()));
     }
 
     pub fn set_whitelist_mode(env: &Env, issuer: &Address, enabled: bool) {
@@ -599,6 +749,12 @@ impl Storage {
         get_misc_config(env).storage_limits
     }
 
+    /// Read the current `MiscConfig` bundle (used to capture old values before
+    /// an admin setter mutates one of its fields).
+    pub fn get_misc_config(env: &Env) -> MiscConfig {
+        get_misc_config(env)
+    }
+
     pub fn set_limits(env: &Env, limits: &StorageLimits) {
         let mut config = get_misc_config(env);
         config.storage_limits = limits.clone();
@@ -663,6 +819,18 @@ impl Storage {
         let key = StorageKey::AuditLog(attestation_id.clone());
         let ttl = get_ttl_lifetime(env);
         let mut log = Self::get_audit_log(env, attestation_id);
+        // Cap the log at MAX_AUDIT_LOG_ENTRIES to prevent unbounded growth that
+        // would eventually make the entry too large to revoke (issue #1549).
+        if log.len() >= MAX_AUDIT_LOG_ENTRIES {
+            let drop = log.len() - MAX_AUDIT_LOG_ENTRIES + 1;
+            let mut trimmed = Vec::new(env);
+            for i in drop..log.len() {
+                if let Some(e) = log.get(i) {
+                    trimmed.push_back(e);
+                }
+            }
+            log = trimmed;
+        }
         log.push_back(entry.clone());
         env.storage().persistent().set(&key, &log);
         env.storage().persistent().extend_ttl(&key, ttl, ttl);
@@ -701,12 +869,12 @@ impl Storage {
     pub fn get_attestation_request(env: &Env, request_id: &String) -> Result<AttestationRequest, Error> {
         env.storage()
             .persistent()
-            .get(&StorageKey::AttestationRequest(request_id.clone()))
+            .get(&StorageKey::Request(RequestKey::Attestation(request_id.clone())))
             .ok_or(Error::NotFound)
     }
 
     pub fn set_attestation_request(env: &Env, request: &AttestationRequest) {
-        let key = StorageKey::AttestationRequest(request.id.clone());
+        let key = StorageKey::Request(RequestKey::Attestation(request.id.clone()));
         let ttl = get_ttl_lifetime(env);
         env.storage().persistent().set(&key, request);
         env.storage().persistent().extend_ttl(&key, ttl, ttl);
@@ -715,12 +883,12 @@ impl Storage {
     pub fn get_issuer_pending_requests(env: &Env, issuer: &Address) -> Vec<String> {
         env.storage()
             .persistent()
-            .get(&StorageKey::IssuerPendingRequests(issuer.clone()))
+            .get(&StorageKey::Request(RequestKey::IssuerPending(issuer.clone())))
             .unwrap_or(Vec::new(env))
     }
 
     pub fn add_issuer_pending_request(env: &Env, issuer: &Address, request_id: &String) {
-        let key = StorageKey::IssuerPendingRequests(issuer.clone());
+        let key = StorageKey::Request(RequestKey::IssuerPending(issuer.clone()));
         let ttl = get_ttl_lifetime(env);
         let mut list = Self::get_issuer_pending_requests(env, issuer);
         list.push_back(request_id.clone());
@@ -729,7 +897,7 @@ impl Storage {
     }
 
     pub fn remove_issuer_pending_request(env: &Env, issuer: &Address, request_id: &String) {
-        let key = StorageKey::IssuerPendingRequests(issuer.clone());
+        let key = StorageKey::Request(RequestKey::IssuerPending(issuer.clone()));
         let ttl = get_ttl_lifetime(env);
         let existing = Self::get_issuer_pending_requests(env, issuer);
         let mut updated = Vec::new(env);
@@ -788,12 +956,12 @@ impl Storage {
     pub fn get_request(env: &Env, request_id: &String) -> Result<crate::types::AttestationRequest, crate::types::Error> {
         env.storage()
             .persistent()
-            .get(&StorageKey::AttestationRequest(request_id.clone()))
+            .get(&StorageKey::Request(RequestKey::Attestation(request_id.clone())))
             .ok_or(crate::types::Error::NotFound)
     }
 
     pub fn set_request(env: &Env, request: &crate::types::AttestationRequest) {
-        let key = StorageKey::AttestationRequest(request.id.clone());
+        let key = StorageKey::Request(RequestKey::Attestation(request.id.clone()));
         let ttl = get_ttl_lifetime(env);
         env.storage().persistent().set(&key, request);
         env.storage().persistent().extend_ttl(&key, ttl, ttl);
@@ -802,12 +970,12 @@ impl Storage {
     pub fn get_pending_request_ids(env: &Env, issuer: &Address) -> Vec<String> {
         env.storage()
             .persistent()
-            .get(&StorageKey::IssuerPendingRequests(issuer.clone()))
+            .get(&StorageKey::Request(RequestKey::IssuerPending(issuer.clone())))
             .unwrap_or(Vec::new(env))
     }
 
     pub fn add_pending_request(env: &Env, issuer: &Address, request_id: &String) {
-        let key = StorageKey::IssuerPendingRequests(issuer.clone());
+        let key = StorageKey::Request(RequestKey::IssuerPending(issuer.clone()));
         let ttl = get_ttl_lifetime(env);
         let mut list = Self::get_pending_request_ids(env, issuer);
         list.push_back(request_id.clone());
@@ -816,7 +984,7 @@ impl Storage {
     }
 
     pub fn remove_pending_request(env: &Env, issuer: &Address, request_id: &String) {
-        let key = StorageKey::IssuerPendingRequests(issuer.clone());
+        let key = StorageKey::Request(RequestKey::IssuerPending(issuer.clone()));
         let ttl = get_ttl_lifetime(env);
         let existing = Self::get_pending_request_ids(env, issuer);
         let mut updated = Vec::new(env);
@@ -829,16 +997,64 @@ impl Storage {
         env.storage().persistent().extend_ttl(&key, ttl, ttl);
     }
 
+    // Per-subject request index for get_requests_by_subject
+    pub fn get_subject_request_ids(env: &Env, subject: &Address) -> Vec<String> {
+        env.storage()
+            .persistent()
+            .get(&StorageKey::Request(RequestKey::SubjectPending(subject.clone())))
+            .unwrap_or(Vec::new(env))
+    }
+
+    pub fn add_subject_request(env: &Env, subject: &Address, request_id: &String) {
+        let key = StorageKey::Request(RequestKey::SubjectPending(subject.clone()));
+        let ttl = get_ttl_lifetime(env);
+        let mut list = Self::get_subject_request_ids(env, subject);
+        list.push_back(request_id.clone());
+        env.storage().persistent().set(&key, &list);
+        env.storage().persistent().extend_ttl(&key, ttl, ttl);
+    }
+
+    // Per-subject nonce counter for unique request IDs
+    pub fn get_request_nonce(env: &Env, subject: &Address) -> u64 {
+        env.storage()
+            .persistent()
+            .get(&StorageKey::Request(RequestKey::Nonce(subject.clone())))
+            .unwrap_or(0u64)
+    }
+
+    pub fn get_and_increment_request_nonce(env: &Env, subject: &Address) -> u64 {
+        let key = StorageKey::Request(RequestKey::Nonce(subject.clone()));
+        let ttl = get_ttl_lifetime(env);
+        let current: u64 = env.storage().persistent().get(&key).unwrap_or(0u64);
+        env.storage().persistent().set(&key, &(current + 1));
+        env.storage().persistent().extend_ttl(&key, ttl, ttl);
+        current
+    }
+
     pub fn cleanup_expired_requests(env: &Env, issuer: &Address) {
-        let key = StorageKey::IssuerPendingRequests(issuer.clone());
+        let key = StorageKey::Request(RequestKey::IssuerPending(issuer.clone()));
         let ttl = get_ttl_lifetime(env);
         let current_time = env.ledger().timestamp();
         let existing = Self::get_pending_request_ids(env, issuer);
         let mut updated = Vec::new(env);
         for id in existing.iter() {
-            if let Ok(req) = Self::get_request(env, &id) {
+            if let Ok(mut req) = Self::get_request(env, &id) {
                 if current_time < req.expires_at {
                     updated.push_back(id);
+                } else {
+                    // Persist the Expired status so that get_request returns
+                    // RequestStatus::Expired rather than the stale Pending value.
+                    req.status = crate::types::RequestStatus::Expired;
+                    let req_key = StorageKey::Request(RequestKey::Attestation(req.id.clone()));
+                    env.storage().persistent().set(&req_key, &req);
+                    env.storage().persistent().extend_ttl(&req_key, ttl, ttl);
+                    crate::events::Events::request_expired(
+                        env,
+                        &req.id,
+                        issuer,
+                        &req.subject,
+                        req.expires_at,
+                    );
                 }
             }
         }
@@ -1006,6 +1222,18 @@ impl Storage {
         let key = StorageKey::AttestationHistory(attestation_id.clone());
         let ttl = get_ttl_lifetime(env);
         let mut history = Self::get_attestation_history(env, attestation_id);
+        // Cap the history at MAX_VERSION_HISTORY to prevent unbounded growth that
+        // would eventually make the entry too large to revoke (issue #1549).
+        if history.len() >= MAX_VERSION_HISTORY {
+            let drop = history.len() - MAX_VERSION_HISTORY + 1;
+            let mut trimmed = Vec::new(env);
+            for i in drop..history.len() {
+                if let Some(s) = history.get(i) {
+                    trimmed.push_back(s);
+                }
+            }
+            history = trimmed;
+        }
         history.push_back(snapshot.clone());
         env.storage().persistent().set(&key, &history);
         env.storage().persistent().extend_ttl(&key, ttl, ttl);
@@ -1091,22 +1319,89 @@ impl Storage {
 
     // ── Expiry-aware TTL extension ────────────────────────────────────────────
 
-    /// Extends the attestation's persistent TTL to cover the full duration until
-    /// `expiry`, if that is longer than the configured default TTL.
-    pub fn extend_attestation_ttl_for_expiry(env: &Env, attestation_id: &String, expiry: Option<u64>) {
+    /// Extend the attestation record and all of its related keys so they remain
+    /// live until `attestation.expiration` (or the default TTL window when there
+    /// is no expiration). Called on every creation and renewal path.
+    ///
+    /// Extends: `Attestation(id)`, `ValidAttestations(subject)`, the subject and
+    /// issuer `*AttestationChunk` entries, `AuditLog(id)` and
+    /// `AttestationHistory(id)`. Only keys that already exist are extended;
+    /// keys that have not been written yet (e.g. a history or audit log that is
+    /// appended later) are skipped and must be extended after they are written.
+    ///
+    /// Note: persistent extensions beyond the network's `max_entry_ttl` are
+    /// silently clamped by the host, so a long-lived attestation needs periodic
+    /// re-extension (see [`Self::bump_attestation_ttl`]) to stay live
+    /// for its full expiration window.
+    pub fn extend_attestation_ttl_for_expiry(env: &Env, attestation: &Attestation) {
         let default_ttl = get_ttl_lifetime(env);
-        let target_ttl = if let Some(ts) = expiry {
-            let current = env.ledger().timestamp();
-            let secs = ts.saturating_sub(current);
-            let days = secs / crate::constants::SECS_PER_DAY;
-            let expiry_ledgers = (days as u32).saturating_mul(crate::constants::DAY_IN_LEDGERS);
-            expiry_ledgers.max(default_ttl)
-        } else {
-            default_ttl
+        let target_ttl = match attestation.expiration {
+            Some(ts) => {
+                let current = env.ledger().timestamp();
+                let secs = ts.saturating_sub(current);
+                let days = secs / crate::constants::SECS_PER_DAY;
+                (days as u32)
+                    .saturating_mul(crate::constants::DAY_IN_LEDGERS)
+                    .max(default_ttl)
+            }
+            None => default_ttl,
         };
-        if target_ttl > default_ttl {
-            let key = StorageKey::Attestation(attestation_id.clone());
+        if target_ttl <= default_ttl {
+            return;
+        }
+
+        let id = &attestation.id;
+        let subject = &attestation.subject;
+        let issuer = &attestation.issuer;
+
+        extend_persistent_key(env, &StorageKey::Attestation(id.clone()), target_ttl);
+        extend_persistent_key(
+            env,
+            &StorageKey::ValidAttestations(subject.clone()),
+            target_ttl,
+        );
+        extend_persistent_key(env, &StorageKey::AuditLog(id.clone()), target_ttl);
+        extend_persistent_key(
+            env,
+            &StorageKey::AttestationHistory(id.clone()),
+            target_ttl,
+        );
+        extend_chunks_for(env, subject, true, target_ttl);
+        extend_chunks_for(env, issuer, false, target_ttl);
+    }
+
+    /// Permissionless bump of an attestation's TTL (and all its related keys)
+    /// so it stays live until its expiration. Intended to be called by a keeper
+    /// job on a periodic schedule, since the host silently clamps persistent
+    /// extensions beyond `max_entry_ttl` (roughly 6 months on mainnet).
+    pub fn bump_attestation_ttl(env: &Env, attestation_id: &String) -> Result<(), Error> {
+        let attestation = Self::get_attestation(env, attestation_id)?;
+        Self::extend_attestation_ttl_for_expiry(env, &attestation);
+        Ok(())
+    }
+
+    /// Extend a single persistent key if it is present in storage.
+    fn extend_persistent_key(env: &Env, key: &StorageKey, target_ttl: u32) {
+        if env.storage().persistent().has(key) {
+            env.storage().persistent().extend_ttl(key, target_ttl, target_ttl);
+        }
+    }
+
+    /// Extend every existing chunk for `owner` (`true` = subject, `false` =
+    /// issuer).
+    fn extend_chunks_for(env: &Env, owner: &Address, is_subject: bool, target_ttl: u32) {
+        let mut chunk_index = 0u32;
+        loop {
+            let key = if is_subject {
+                StorageKey::SubjectAttestationChunk(owner.clone(), chunk_index)
+            } else {
+                StorageKey::IssuerAttestationChunk(owner.clone(), chunk_index)
+            };
+            if !env.storage().persistent().has(&key) {
+                break;
+            }
             env.storage().persistent().extend_ttl(&key, target_ttl, target_ttl);
+            chunk_index += 1;
         }
     }
 
@@ -1207,7 +1502,8 @@ pub fn paginate(env: &Env, list: &Vec<String>, start: u32, limit: u32) -> Vec<St
     if start >= len {
         return result;
     }
-    let end = (start + limit).min(len);
+    // Use saturating_add to prevent overflow when limit is very large (e.g. u32::MAX).
+    let end = start.saturating_add(limit).min(len);
     for i in start..end {
         if let Some(item) = list.get(i) {
             result.push_back(item);
@@ -1222,7 +1518,8 @@ pub fn paginate_addresses(env: &Env, list: &Vec<Address>, start: u32, limit: u32
     if start >= len {
         return result;
     }
-    let end = (start + limit).min(len);
+    // Use saturating_add to prevent overflow when limit is very large (e.g. u32::MAX).
+    let end = start.saturating_add(limit).min(len);
     for i in start..end {
         if let Some(item) = list.get(i) {
             result.push_back(item);
@@ -1441,6 +1738,99 @@ impl ChunkedIndex {
     pub fn get_issuer_page(env: &Env, issuer: &Address, start: u32, limit: u32) -> Vec<String> {
         let ids = Self::get_issuer_ids(env, issuer);
         paginate(env, &ids, start, limit)
+    }
+
+    pub fn append_issuer_history(env: &Env, issuer: &Address, id: &String) {
+        let mut ids = Vec::new(env);
+        ids.push_back(id.clone());
+        Self::append_issuer_history_bulk(env, issuer, &ids);
+    }
+
+    pub fn append_issuer_history_bulk(env: &Env, issuer: &Address, ids: &Vec<String>) {
+        if ids.is_empty() {
+            return;
+        }
+        let length_key = IssuerHistoryLengthKey {
+            issuer: issuer.clone(),
+        };
+        let mut length: u32 = env.storage().persistent().get(&length_key).unwrap_or(0);
+        let history_ids = if length == 0 {
+            let legacy = Storage::get_issuer_attestations(env, issuer);
+            if legacy.is_empty() {
+                ids.clone()
+            } else {
+                legacy
+            }
+        } else {
+            ids.clone()
+        };
+        let chunk_size = get_chunk_size(env);
+        let ttl = get_ttl_lifetime(env);
+
+        for id in history_ids.iter() {
+            let chunk_index = length / chunk_size;
+            let chunk_key = IssuerHistoryChunkKey {
+                issuer: issuer.clone(),
+                chunk_index,
+            };
+            let mut chunk: Vec<String> = env
+                .storage()
+                .persistent()
+                .get(&chunk_key)
+                .unwrap_or(Vec::new(env));
+            chunk.push_back(id);
+            env.storage().persistent().set(&chunk_key, &chunk);
+            env.storage().persistent().extend_ttl(&chunk_key, ttl, ttl);
+            length = length.saturating_add(1);
+        }
+
+        env.storage().persistent().set(&length_key, &length);
+        env.storage().persistent().extend_ttl(&length_key, ttl, ttl);
+    }
+
+    pub fn issuer_history_count(env: &Env, issuer: &Address) -> u32 {
+        env.storage()
+            .persistent()
+            .get(&IssuerHistoryLengthKey {
+                issuer: issuer.clone(),
+            })
+            .unwrap_or(0)
+    }
+
+    pub fn get_issuer_history_page(
+        env: &Env,
+        issuer: &Address,
+        start: u32,
+        limit: u32,
+    ) -> Vec<String> {
+        let mut result = Vec::new(env);
+        let total = Self::issuer_history_count(env, issuer);
+        if start >= total || limit == 0 {
+            return result;
+        }
+
+        let end = start.saturating_add(limit).min(total);
+        let chunk_size = get_chunk_size(env);
+        let mut index = start;
+        while index < end {
+            let chunk_index = index / chunk_size;
+            let chunk = env
+                .storage()
+                .persistent()
+                .get::<_, Vec<String>>(&IssuerHistoryChunkKey {
+                    issuer: issuer.clone(),
+                    chunk_index,
+                })
+                .unwrap_or(Vec::new(env));
+            let chunk_end = (chunk_index + 1).saturating_mul(chunk_size).min(end);
+            while index < chunk_end {
+                if let Some(id) = chunk.get(index % chunk_size) {
+                    result.push_back(id);
+                }
+                index += 1;
+            }
+        }
+        result
     }
 
     pub fn get_subject_all(env: &Env, subject: &Address) -> Vec<String> {

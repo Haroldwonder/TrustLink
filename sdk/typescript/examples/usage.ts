@@ -104,36 +104,16 @@ async function main() {
     console.log(`  ${ct}: ${desc}`);
   }
 
-  // ── Tier-gated claim verification (Issue #531) ──────────────────────────
-  console.log("\n=== Tier-Gated Claim Verification ===");
+  // ── Attestation Analytics ────────────────────────────────────────────────────
+  console.log("\n=== Attestation Analytics ===");
 
-  // Check if the subject holds a KYC_PASSED claim issued by a Verified or
-  // higher-tier issuer. Useful for applications that require a minimum level
-  // of trust in the attestation source.
-  const hasVerifiedKyc = await client.hasValidClaimFromTier(
-    USER_ADDRESS,
-    "KYC_PASSED",
-    "Verified"
-  );
-  console.log(`Has KYC_PASSED from Verified+ issuer: ${hasVerifiedKyc}`);
+  // Query total attestations for subjects, issuers, or valid claims per subject.
+  // Note: Total count per claim type is not available in the contract API.
+  const subjectCount = await client.getSubjectAttestationCount(subjectAddress);
+  console.log(`Total attestations for subject: ${subjectCount}`);
 
-  const hasPremiumKyc = await client.hasValidClaimFromTier(
-    USER_ADDRESS,
-    "KYC_PASSED",
-    "Premium"
-  );
-  console.log(`Has KYC_PASSED from Premium issuer: ${hasPremiumKyc}`);
-
-  // ── Claim type analytics (Issue #532) ────────────────────────────────────
-  console.log("\n=== Claim Type Analytics ===");
-
-  // Query the total number of active attestations for a given claim type.
-  // Useful for dashboards and capacity planning.
-  const kycCount = await client.getClaimTypeCount("KYC_PASSED");
-  console.log(`Total active KYC_PASSED attestations: ${kycCount}`);
-
-  const amlCount = await client.getClaimTypeCount("AML_CLEARED");
-  console.log(`Total active AML_CLEARED attestations: ${amlCount}`);
+  const issuerCount = await client.getIssuerAttestationCount(issuerAddress);
+  console.log(`Total attestations from issuer: ${issuerCount}`);
 
   // ── Error handling ───────────────────────────────────────────────────────
   console.log("\n=== Error Handling ===");

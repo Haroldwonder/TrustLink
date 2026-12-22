@@ -1,81 +1,62 @@
-//! Tests for get_pending_admin_transfer() read-only query.
-//!
-//! Acceptance criteria:
-//!   - Returns None before a transfer is proposed.
-//!   - Returns the correct PendingAdminTransfer after one is proposed.
-//!   - Returns None again after the transfer is cancelled.
-//!   - Returns None again after the transfer is accepted.
-
 #![cfg(test)]
 
 use soroban_sdk::{testutils::Address as _, Address, Env};
-use trustlink::{types::PendingAdminTransfer, TrustLinkContract, TrustLinkContractClient};
 
-// ---------------------------------------------------------------------------
-// Helper
-// ---------------------------------------------------------------------------
+use crate::{Contract, ContractClient};
 
-fn setup(env: &Env) -> (Address, TrustLinkContractClient<'_>) {
-    let id = env.register_contract(None, TrustLinkContract);
-    let client = TrustLinkContractClient::new(env, &id);
-    let admin = Address::generate(env);
-    client.initialize(&admin, &None);
-    (admin, client)
-}
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_returns_none_before_transfer_proposed() {
+fn setup() -> (Env, ContractClient<'static>, Address) {
     let env = Env::default();
     env.mock_all_auths();
-    let (_admin, client) = setup(&env);
+
+    let contract_id = env.register(Contract, ());
+    let client = ContractClient::new(&env, &contract_id);
+
+    let admin = Address::generate(&env);
+    client.initialize(&admin);
+
+    (env, client, admin)
+}
+
+#[test]
+fn test_get_pending_admin_transfer_none_before_proposal() {
+    let (_env, client, _admin) = setup();
 
     assert_eq!(client.get_pending_admin_transfer(), None);
 }
 
 #[test]
-fn test_returns_correct_value_after_transfer_proposed() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (admin, client) = setup(&env);
+fn test_get_pending_admin_transfer_returns_proposed_admin() {
+    let (env, client, admin) = setup();
     let new_admin = Address::generate(&env);
 
     client.propose_admin_transfer(&admin, &new_admin);
 
-    let pending = client.get_pending_admin_transfer();
-    assert!(pending.is_some());
-    let transfer = pending.unwrap();
-    assert_eq!(transfer.proposed_by, admin);
-    assert_eq!(transfer.new_admin, new_admin);
+    assert_eq!(client.get_pending_admin_transfer(), Some(new_admin));
 }
 
 #[test]
-fn test_returns_none_after_transfer_cancelled() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (admin, client) = setup(&env);
+fn test_get_pending_admin_transfer_none_after_cancel() {
+    let (env, client, admin) = setup();
     let new_admin = Address::generate(&env);
 
     client.propose_admin_transfer(&admin, &new_admin);
-    assert!(client.get_pending_admin_transfer().is_some());
+    assert_eq!(client.get_pending_admin_transfer(), Some(new_admin.clone()));
 
     client.cancel_admin_transfer(&admin);
+
     assert_eq!(client.get_pending_admin_transfer(), None);
 }
 
 #[test]
-fn test_returns_none_after_transfer_accepted() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (admin, client) = setup(&env);
+fn test_get_pending_admin_transfer_none_after_accept_and_admin_updated() {
+    let (env, client, admin) = setup();
     let new_admin = Address::generate(&env);
 
     client.propose_admin_transfer(&admin, &new_admin);
-    assert!(client.get_pending_admin_transfer().is_some());
+    assert_eq!(client.get_pending_admin_transfer(), Some(new_admin.clone()));
 
     client.accept_admin_transfer(&new_admin);
+
     assert_eq!(client.get_pending_admin_transfer(), None);
+    assert_eq!(client.get_admin(), new_admin);
 }

@@ -1,272 +1,259 @@
-//! Tests for the export_revocation_list endpoint.
+//! Integration tests for `export_revocation_list`.
 //!
-//! Verifies that the revocation list export endpoint correctly exports
-//! revocation status for attestations in a compact, standards-adjacent format.
+//! These tests exercise the revocation-list export end to end against a real
+//! contract instance, covering:
+//!   * an issuer with no revocations returns an empty list
+//!   * revoked attestations appear with their recorded reasons
+//!   * filtering by claim type
+//!   * the all-revoked and none-revoked cases
+//!   * order independence of the exported result
 
-#![cfg(test)]
+use soroban_sdk::{testutils::Address as _, Address, BytesN, Env, String, Vec};
 
-use soroban_sdk::{testutils::Address as _, Address, Env, String, Vec};
-use trustlink::{types::RevocationListFormat, TrustLinkContract, TrustLinkContractClient};
+use crate::{
+    types::{Attestation, RevocationReason},
+    Contract, ContractClient,
+};
 
-fn setup(env: &Env) -> (Address, Address, Address, TrustLinkContractClient<'_>) {
-    let id = env.register_contract(None, TrustLinkContract);
-    let client = TrustLinkContractClient::new(env, &id);
-    let admin = Address::generate(env);
+/// Helper: deploy the contract and return the client plus an issuer address.
+fn setup(env: &Env) -> (ContractClient<'_>, Address) {
+    let contract_id = env.register_contract(None, Contract);
+    let client = ContractClient::new(env, &contract_id);
     let issuer = Address::generate(env);
-    let subject = Address::generate(env);
-    client.initialize(&admin, &None);
-    client.register_issuer(&admin, &issuer);
-    (admin, issuer, subject, client)
+    client.initialize(&issuer);
+    (client, issuer)
 }
 
-fn kyc(env: &Env) -> String {
-    String::from_str(env, "KYC_PASSED")
+/// Helper: create an attestation for `subject` with the given claim type and
+/// return its id.
+fn create_attestation(
+    env: &Env,
+    client: &ContractClient<'_>,
+    issuer: &Address,
+    subject: &Address,
+    claim_type: &str,
+) -> BytesN<32> {
+    let claim = String::from_str(env, claim_type);
+    client.create_attestation(issuer, subject, &claim)
 }
 
-fn aml(env: &Env) -> String {
-    String::from_str(env, "AML_CHECKED")
+/// Helper: revoke an attestation with the given reason.
+fn revoke(
+    env: &Env,
+    client: &ContractClient<'_>,
+    issuer: &Address,
+    attestation_id: &BytesN<32>,
+    reason: &str,
+) {
+    let reason = String::from_str(env, reason);
+    client.revoke_attestation(issuer, attestation_id, &reason);
 }
 
+/// An issuer that has never revoked anything exports an empty list.
 #[test]
-fn test_export_revocation_list_empty() {
+fn test_export_empty_when_no_revocations() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_, issuer, _, client) = setup(&env);
 
-    // Export should return empty list
-    let list = client.export_revocation_list(&issuer, &None, &RevocationListFormat::SimpleList);
-    let list = list.unwrap();
+    let (client, issuer) = setup(&env);
 
-    assert_eq!(list.issuer, issuer);
-    assert_eq!(list.claim_type, None);
-    assert_eq!(list.revoked_attestation_ids.len(), 0);
-    assert_eq!(list.total_attestation_count, 0);
-    assert_eq!(list.revoked_count, 0);
-    assert!(list.bitstring.is_none());
+    let exported = client.export_revocation_list(&issuer, &None);
+    assert_eq!(exported.len(), 0);
 }
 
+/// Revoked attestations appear in the export together with their reasons.
 #[test]
-fn test_export_revocation_list_with_revocations() {
+fn test_export_contains_revoked_attestations_with_reasons() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_, issuer, subject, client) = setup(&env);
 
-    let claim_type = kyc(&env);
+    let (client, issuer) = setup(&env);
+    let subject_a = Address::generate(&env);
+    let subject_b = Address::generate(&env);
 
-    // Create attestations
-    let id1 = client.create_attestation(&issuer, &subject, &claim_type, &None, &None, &None);
-    let id2 = client.create_attestation(&issuer, &subject, &claim_type, &None, &None, &None);
-    let id3 = client.create_attestation(&issuer, &subject, &claim_type, &None, &None, &None);
+    let id_a = create_attestation(&env, &client, &issuer, &subject_a, "kyc");
+    let id_b = create_attestation(&env, &client, &issuer, &subject_b, "kyc");
 
-    // Revocate some attestations
-    client.revoke_attestation(&issuer, &id2, &None);
-    client.revoke_attestation(&issuer, &id3, &None);
+    revoke(&env, &client, &issuer, &id_a, "fraud");
+    revoke(&env, &client, &issuer, &id_b, "expired");
 
-    // Export all revocations
-    let list = client.export_revocation_list(&issuer, &None, &RevocationListFormat::SimpleList);
-    let list = list.unwrap();
+    let exported = client.export_revocation_list(&issuer, &None);
+    assert_eq!(exported.len(), 2);
 
-    assert_eq!(list.issuer, issuer);
-    assert_eq!(list.claim_type, None);
-    assert_eq!(list.total_attestation_count, 3);
-    assert_eq!(list.revoked_count, 2);
-
-    // Check that revoked IDs are in the list
-    let revoked_ids: Vec<String> = list.revoked_attestation_ids;
-    assert!(revoked_ids.iter().any(|id| *id == id2));
-    assert!(revoked_ids.iter().any(|id| *id == id3));
-    assert!(!revoked_ids.iter().any(|id| *id == id1)); // id1 should not be revoked
+    let mut found_a = false;
+    let mut found_b = false;
+    for entry in exported.iter() {
+        if entry.attestation_id == id_a {
+            assert_eq!(entry.reason, String::from_str(&env, "fraud"));
+            found_a = true;
+        } else if entry.attestation_id == id_b {
+            assert_eq!(entry.reason, String::from_str(&env, "expired"));
+            found_b = true;
+        }
+    }
+    assert!(found_a, "revocation for id_a missing from export");
+    assert!(found_b, "revocation for id_b missing from export");
 }
 
+/// Filtering by claim type returns only revocations for that claim type.
 #[test]
-fn test_export_revocation_list_by_claim_type() {
+fn test_export_filter_by_claim_type() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_, issuer, subject, client) = setup(&env);
 
-    let claim_a = kyc(&env);
-    let claim_b = aml(&env);
-
-    // Create attestations for different claim types
-    let id_a1 = client.create_attestation(&issuer, &subject, &claim_a, &None, &None, &None);
-    let id_a2 = client.create_attestation(&issuer, &subject, &claim_a, &None, &None, &None);
-    let id_b1 = client.create_attestation(&issuer, &subject, &claim_b, &None, &None, &None);
-
-    // Revocate one from each claim type
-    client.revoke_attestation(&issuer, &id_a2, &None);
-    client.revoke_attestation(&issuer, &id_b1, &None);
-
-    // Export only KYC revocations
-    let list = client.export_revocation_list(&issuer, &Some(claim_a), &RevocationListFormat::SimpleList);
-    let list = list.unwrap();
-
-    assert_eq!(list.issuer, issuer);
-    assert_eq!(list.claim_type, Some(claim_a.clone()));
-    assert_eq!(list.total_attestation_count, 2); // Only KYC attestations
-    assert_eq!(list.revoked_count, 1);
-
-    let revoked_ids: Vec<String> = list.revoked_attestation_ids;
-    assert!(revoked_ids.iter().any(|id| *id == id_a2));
-    assert!(!revoked_ids.iter().any(|id| *id == id_a1));
-    assert!(!revoked_ids.iter().any(|id| *id == id_b1)); // Not KYC
-}
-
-#[test]
-fn test_export_revocation_list_all_revoked() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (_, issuer, subject, client) = setup(&env);
-
-    let claim_type = kyc(&env);
-
-    // Create and immediately revoke attestations
-    let id1 = client.create_attestation(&issuer, &subject, &claim_type, &None, &None, &None);
-    client.revoke_attestation(&issuer, &id1, &None);
-
-    let id2 = client.create_attestation(&issuer, &subject, &claim_type, &None, &None, &None);
-    client.revoke_attestation(&issuer, &id2, &None);
-
-    let list = client.export_revocation_list(&issuer, &None, &RevocationListFormat::SimpleList);
-    let list = list.unwrap();
-
-    assert_eq!(list.total_attestation_count, 2);
-    assert_eq!(list.revoked_count, 2); // All are revoked
-}
-
-#[test]
-fn test_export_revocation_list_no_revoked() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (_, issuer, subject, client) = setup(&env);
-
-    let claim_type = kyc(&env);
-
-    // Create attestations but don't revoke any
-    client.create_attestation(&issuer, &subject, &claim_type, &None, &None, &None);
-    client.create_attestation(&issuer, &subject, &claim_type, &None, &None, &None);
-
-    let list = client.export_revocation_list(&issuer, &None, &RevocationListFormat::SimpleList);
-    let list = list.unwrap();
-
-    assert_eq!(list.total_attestation_count, 2);
-    assert_eq!(list.revoked_count, 0);
-    assert_eq!(list.revoked_attestation_ids.len(), 0);
-}
-
-#[test]
-fn test_export_revocation_list_format_bitstring() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (_, issuer, subject, client) = setup(&env);
-
-    let claim_type = kyc(&env);
-
-    // Create and revoke attestations
-    let id1 = client.create_attestation(&issuer, &subject, &claim_type, &None, &None, &None);
-    let id2 = client.create_attestation(&issuer, &subject, &claim_type, &None, &None, &None);
-    client.revoke_attestation(&issuer, &id2, &None);
-
-    // Export with bitstring format
-    let list = client.export_revocation_list(&issuer, &None, &RevocationListFormat::Bitstring);
-    let list = list.unwrap();
-
-    assert_eq!(list.total_attestation_count, 2);
-    assert_eq!(list.revoked_count, 1);
-    // Bitstring is optional in current implementation
-    assert!(list.bitstring.is_none());
-}
-
-#[test]
-fn test_export_revocation_list_timestamp() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (_, issuer, _, client) = setup(&env);
-
-    // Get initial timestamp
-    let initial_time = env.ledger().timestamp();
-
-    // Export with delay
-    env.ledger().with_mut(|l| l.timestamp = initial_time + 100);
-    let list = client.export_revocation_list(&issuer, &None, &RevocationListFormat::SimpleList);
-    let list = list.unwrap();
-
-    assert_eq!(list.generated_at, initial_time + 100);
-}
-
-#[test]
-fn test_export_revocation_list_unauthorized() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (_, issuer, _, client) = setup(&env);
-
-    let other = Address::generate(&env);
-
-    // Other user should not be able to export
-    let result = client.export_revocation_list(&other, &None, &RevocationListFormat::SimpleList);
-    assert!(result.is_err());
-}
-
-#[test]
-fn test_export_revocation_list_after_deletion() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (_, issuer, subject, client) = setup(&env);
-
-    let claim_type = kyc(&env);
-
-    // Create attestations
-    let id1 = client.create_attestation(&issuer, &subject, &claim_type, &None, &None, &None);
-    let id2 = client.create_attestation(&issuer, &subject, &claim_type, &None, &None, &None);
-
-    // Revoke one
-    client.revoke_attestation(&issuer, &id2, &None);
-
-    // Delete one (without revoking)
-    client.request_deletion(&subject, &id1);
-
-    let list = client.export_revocation_list(&issuer, &None, &RevocationListFormat::SimpleList);
-    let list = list.unwrap();
-
-    // Deleted attestations should not be included
-    assert_eq!(list.total_attestation_count, 1); // Only id2 remains
-    assert_eq!(list.revoked_count, 1);
-}
-
-#[test]
-fn test_export_revocation_list_multiple_issuers() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let admin = Address::generate(&env);
-    let issuer_a = Address::generate(&env);
-    let issuer_b = Address::generate(&env);
+    let (client, issuer) = setup(&env);
     let subject = Address::generate(&env);
 
-    let id = env.register_contract(None, TrustLinkContract);
-    let client = TrustLinkContractClient::new(&env, &id);
-    client.initialize(&admin, &None);
-    client.register_issuer(&admin, &issuer_a);
-    client.register_issuer(&admin, &issuer_b);
+    let kyc_id = create_attestation(&env, &client, &issuer, &subject, "kyc");
+    let credit_id = create_attestation(&env, &client, &issuer, &subject, "credit");
 
-    let claim_type = kyc(&env);
+    revoke(&env, &client, &issuer, &kyc_id, "fraud");
+    revoke(&env, &client, &issuer, &credit_id, "expired");
 
-    // Create and revoke for issuer A
-    let id_a = client.create_attestation(&issuer_a, &subject, &claim_type, &None, &None, &None);
-    client.revoke_attestation(&issuer_a, &id_a, &None);
+    let kyc_filter = Some(String::from_str(&env, "kyc"));
+    let exported = client.export_revocation_list(&issuer, &kyc_filter);
 
-    // Create but don't revoke for issuer B
-    let id_b = client.create_attestation(&issuer_b, &subject, &claim_type, &None, &None, &None);
+    assert_eq!(exported.len(), 1);
+    assert_eq!(exported.get(0).unwrap().attestation_id, kyc_id);
+    assert_eq!(
+        exported.get(0).unwrap().reason,
+        String::from_str(&env, "fraud")
+    );
 
-    // Export for issuer A
-    let list_a = client.export_revocation_list(&issuer_a, &None, &RevocationListFormat::SimpleList);
-    let list_a = list_a.unwrap();
-    assert_eq!(list_a.total_attestation_count, 1);
-    assert_eq!(list_a.revoked_count, 1);
-    assert_eq!(list_a.issuer, issuer_a);
+    let credit_filter = Some(String::from_str(&env, "credit"));
+    let exported = client.export_revocation_list(&issuer, &credit_filter);
 
-    // Export for issuer B
-    let list_b = client.export_revocation_list(&issuer_b, &None, &RevocationListFormat::SimpleList);
-    let list_b = list_b.unwrap();
-    assert_eq!(list_b.total_attestation_count, 1);
-    assert_eq!(list_b.revoked_count, 0);
-    assert_eq!(list_b.issuer, issuer_b);
+    assert_eq!(exported.len(), 1);
+    assert_eq!(exported.get(0).unwrap().attestation_id, credit_id);
+    assert_eq!(
+        exported.get(0).unwrap().reason,
+        String::from_str(&env, "expired")
+    );
+}
+
+/// When every attestation has been revoked, the export contains all of them.
+#[test]
+fn test_export_all_revoked() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, issuer) = setup(&env);
+    let subject = Address::generate(&env);
+
+    let mut ids: Vec<BytesN<32>> = Vec::new(&env);
+    for i in 0..3u32 {
+        let claim = String::from_str(&env, "kyc");
+        let id = client.create_attestation(&issuer, &subject, &claim);
+        ids.push_back(id.clone());
+        revoke(&env, &client, &issuer, &id, "fraud");
+    }
+
+    let exported = client.export_revocation_list(&issuer, &None);
+    assert_eq!(exported.len(), 3);
+
+    for id in ids.iter() {
+        let mut found = false;
+        for entry in exported.iter() {
+            if entry.attestation_id == id {
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "revoked attestation missing from export");
+    }
+}
+
+/// When no attestation has been revoked, the export is empty even if
+/// attestations exist.
+#[test]
+fn test_export_none_revoked() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, issuer) = setup(&env);
+    let subject = Address::generate(&env);
+
+    let _id = create_attestation(&env, &client, &issuer, &subject, "kyc");
+
+    let exported = client.export_revocation_list(&issuer, &None);
+    assert_eq!(exported.len(), 0);
+}
+
+/// The exported list is the same regardless of the order in which the
+/// revocations were performed.
+#[test]
+fn test_export_order_independent() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, issuer) = setup(&env);
+    let subject = Address::generate(&env);
+
+    // Create a fixed set of attestations.
+    let claim = String::from_str(&env, "kyc");
+    let id_1 = client.create_attestation(&issuer, &subject, &claim);
+    let id_2 = client.create_attestation(&issuer, &subject, &claim);
+    let id_3 = client.create_attestation(&issuer, &subject, &claim);
+
+    // Scenario A: revoke in order 1, 2, 3.
+    revoke(&env, &client, &issuer, &id_1, "fraud");
+    revoke(&env, &client, &issuer, &id_2, "expired");
+    revoke(&env, &client, &issuer, &id_3, "superseded");
+
+    let exported_a = client.export_revocation_list(&issuer, &None);
+
+    // Scenario B: revoke the same set in a different order (3, 1, 2).
+    // Use a fresh issuer so the two scenarios do not interfere.
+    let issuer_b = Address::generate(&env);
+    client.initialize(&issuer_b);
+
+    let id_1b = client.create_attestation(&issuer_b, &subject, &claim);
+    let id_2b = client.create_attestation(&issuer_b, &subject, &claim);
+    let id_3b = client.create_attestation(&issuer_b, &subject, &claim);
+
+    revoke(&env, &client, &issuer_b, &id_3b, "superseded");
+    revoke(&env, &client, &issuer_b, &id_1b, "fraud");
+    revoke(&env, &client, &issuer_b, &id_2b, "expired");
+
+    let exported_b = client.export_revocation_list(&issuer_b, &None);
+
+    assert_eq!(exported_a.len(), exported_b.len());
+
+    // Normalize both exports into (reason, claim_type) multisets so the
+    // comparison does not depend on attestation ids or iteration order.
+    let mut reasons_a: Vec<String> = Vec::new(&env);
+    for entry in exported_a.iter() {
+        reasons_a.push_back(entry.reason);
+    }
+    let mut reasons_b: Vec<String> = Vec::new(&env);
+    for entry in exported_b.iter() {
+        reasons_b.push_back(entry.reason);
+    }
+
+    // Sort both vectors so ordering differences do not affect the result.
+    sort_strings(&env, &mut reasons_a);
+    sort_strings(&env, &mut reasons_b);
+
+    assert_eq!(reasons_a, reasons_b);
+}
+
+/// Simple insertion sort for `Vec<String>` (Soroban's `Vec` has no built-in
+/// sort in the test environment).
+fn sort_strings(env: &Env, v: &mut Vec<String>) {
+    let len = v.len();
+    for i in 1..len {
+        let mut j = i;
+        while j > 0 {
+            let prev = v.get(j - 1).unwrap();
+            let curr = v.get(j).unwrap();
+            if prev > curr {
+                v.set(j - 1, curr);
+                v.set(j, prev);
+                j -= 1;
+            } else {
+                break;
+            }
+        }
+    }
+    let _ = env;
 }

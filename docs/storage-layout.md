@@ -41,7 +41,7 @@ storage key on-chain.
 
 ## Storage key reference
 
-> **Coverage:** all 47 `StorageKey` variants defined in `src/storage.rs` plus
+> **Coverage:** all 49 `StorageKey` variants defined in `src/storage.rs` plus
 > the `ClaimTypeIssuanceKey` composite key. Entries are grouped by storage tier
 > and then by functional area.
 
@@ -542,6 +542,11 @@ full audit history. Each entry captures the state at the time of a mutation.
 Vec<AttestationVersionSnapshot>
 ```
 
+The history is capped at `MAX_VERSION_HISTORY` (`20`) snapshots in
+`Storage::push_attestation_version`; once the cap is reached the oldest
+snapshots are dropped before appending, so the history never grows beyond the
+limit.
+
 ---
 
 #### 22. `SubjectAttestations(Address)`
@@ -586,6 +591,13 @@ One chunk of the subject's attestation ID list. Chunk size is configurable via
 contiguous; the first missing chunk signals end of list. Old trailing chunks
 are deleted when the list shrinks.
 
+**Pagination guarantee:** `get_subject_attestations(subject, start, limit)` and
+`get_issuer_attestations(issuer, start, limit)` return a full page of `limit`
+non-deleted IDs unless the end of the index has been reached. Deleted IDs (and
+any IDs whose record cannot be loaded) are skipped and do not shrink the page,
+so SDK iterators such as `iterateSubjectAttestations` that stop on a short page
+will not miss data.
+
 **Rust type:**
 ```rust
 Vec<String>
@@ -627,6 +639,10 @@ Vec<String>
 
 One chunk of the issuer's attestation ID list. Same chunking behaviour as
 `SubjectAttestationChunk`.
+
+**Pagination guarantee:** `get_issuer_attestations(issuer, start, limit)` returns
+a full page of `limit` non-deleted IDs unless the end of the index has been
+reached. Deleted IDs are skipped and do not shrink the page.
 
 **Rust type:**
 ```rust
@@ -675,6 +691,10 @@ revoke, renew, transfer, etc.).
 ```rust
 Vec<AuditEntry>
 ```
+
+The log is capped at `MAX_AUDIT_LOG_ENTRIES` (`100`) entries in
+`Storage::append_audit_entry`; once the cap is reached the oldest entries are
+dropped before appending, so the log never grows beyond the limit.
 
 ---
 
@@ -1007,12 +1027,12 @@ Vec<String>
 
 ---
 
-#### 42. `AttestationRequest(String)`
+#### 42. `Request(RequestKey::Attestation(String))`
 
 | Property      | Value                                         |
 |---------------|-----------------------------------------------|
 | Tier          | Persistent                                    |
-| TTL           | Per-key, refreshed on `set_attestation_request` |
+| TTL           | Per-key, refreshed on `set_attestation_request` / `set_request` |
 | Value type    | `AttestationRequest`                          |
 | Key param     | Request ID string                             |
 | Written by    | `set_attestation_request`, `set_request`      |
@@ -1021,6 +1041,12 @@ Vec<String>
 A pending request submitted by a subject asking an issuer to issue a specific
 attestation. Expires at `expires_at`; stale entries are cleaned up by
 `cleanup_expired_requests`.
+
+> **Migration note (v0.x → v1.x):** This key was previously stored under the
+> top-level `StorageKey::AttestationRequest(id)` variant. It was regrouped
+> under `StorageKey::Request(RequestKey::Attestation(id))` to stay within
+> Soroban's 50-variant `#[contracttype]` limit (#1850). Any live on-chain
+> state written before this change must be migrated at upgrade time.
 
 **Rust type:**
 ```rust
@@ -1036,7 +1062,7 @@ pub struct AttestationRequest {
 
 ---
 
-#### 43. `IssuerPendingRequests(Address)`
+#### 43. `Request(RequestKey::IssuerPending(Address))`
 
 | Property      | Value                                         |
 |---------------|-----------------------------------------------|
@@ -1044,10 +1070,14 @@ pub struct AttestationRequest {
 | TTL           | Per-key, refreshed on add/remove operations   |
 | Value type    | `Vec<String>`                                 |
 | Key param     | Issuer `Address`                              |
-| Written by    | `add_issuer_pending_request`, `remove_issuer_pending_request`, `cleanup_expired_requests` |
+| Written by    | `add_issuer_pending_request`, `add_pending_request`, `remove_issuer_pending_request`, `remove_pending_request`, `cleanup_expired_requests` |
 | Read by       | `get_issuer_pending_requests`, `get_pending_request_ids` |
 
 Ordered list of open request IDs pending action by this issuer.
+
+> **Migration note:** Previously `StorageKey::IssuerPendingRequests(Address)`.
+> Regrouped under `StorageKey::Request(RequestKey::IssuerPending(Address))`
+> (#1850).
 
 **Rust type:**
 ```rust
@@ -1248,6 +1278,34 @@ pub struct DisputeRecord {
 
 ---
 
+#### 52. `BridgedSourceKey { source_chain, source_tx }` *(composite key)*
+
+| Property      | Value                                         |
+|---------------|-----------------------------------------------|
+| Tier          | Persistent                                    |
+| TTL           | Per-key, set on `bridge_attestation`          |
+| Value type    | `String` (attestation ID)                     |
+| Key params    | Source chain `String`, source transaction `String` |
+| Written by    | `bridge_attestation` (internal)               |
+| Read by       | `bridge_attestation` (duplicate-source check) |
+
+This key is **not** a `StorageKey` enum variant. It is a separate
+`#[contracttype]` struct used to avoid consuming an enum slot. It maps a bridge
+source reference to the attestation created from it, so the same source
+transaction cannot be bridged twice, even in a later ledger (#1510).
+
+**Rust type:**
+```rust
+#[contracttype]
+pub struct BridgedSourceKey {
+    pub source_chain: String,
+    pub source_tx:    String,
+}
+// stored value: String (attestation ID)
+```
+
+---
+
 ## Summary table
 
 | # | Key | Tier | Value type | Key params |
@@ -1293,16 +1351,19 @@ pub struct DisputeRecord {
 | 39 | `MultiSigProposal(String)` | Persistent | `MultiSigProposal` | proposal ID |
 | 40 | `CouncilProposal(u32)` | Persistent | `CouncilProposal` | proposal ID |
 | 41 | `ProposalIndex(Address)` | Persistent | `Vec<String>` | subject |
-| 42 | `AttestationRequest(String)` | Persistent | `AttestationRequest` | request ID |
-| 43 | `IssuerPendingRequests(Address)` | Persistent | `Vec<String>` | issuer |
-| 44 | `AttestationBundle(String)` | Persistent | `AttestationBundle` | bundle ID |
-| 45 | `IssuerBundles(Address)` | Persistent | `Vec<String>` | issuer |
-| 46 | `SubjectBundles(Address)` | Persistent | `Vec<String>` | subject |
-| 47 | `AttestationTemplate(Address, String)` | Persistent | `AttestationTemplate` | issuer, template ID |
-| 48 | `AttestationTemplateList(Address)` | Persistent | `Vec<String>` | issuer |
-| 49 | `Delegation(Address, Address, String)` | Persistent | `Delegation` | delegator, delegate, claim type |
-| 50 | `DelegatorIndex(Address)` | Persistent | `Vec<(Address, String)>` | delegator |
-| 51 | `Dispute(String)` | Persistent | `DisputeRecord` | attestation ID |
+| 42 | `Request(RequestKey::Attestation(String))` | Persistent | `AttestationRequest` | request ID |
+| 43 | `Request(RequestKey::IssuerPending(Address))` | Persistent | `Vec<String>` | issuer |
+| 44 | `Request(RequestKey::SubjectPending(Address))` | Persistent | `Vec<String>` | subject |
+| 45 | `Request(RequestKey::Nonce(Address))` | Persistent | `u64` | subject |
+| 46 | `AttestationBundle(String)` | Persistent | `AttestationBundle` | bundle ID |
+| 47 | `IssuerBundles(Address)` | Persistent | `Vec<String>` | issuer |
+| 48 | `SubjectBundles(Address)` | Persistent | `Vec<String>` | subject |
+| 49 | `AttestationTemplate(Address, String)` | Persistent | `AttestationTemplate` | issuer, template ID |
+| 50 | `AttestationTemplateList(Address)` | Persistent | `Vec<String>` | issuer |
+| 51 | `Delegation(Address, Address, String)` | Persistent | `Delegation` | delegator, delegate, claim type |
+| 52 | `DelegatorIndex(Address)` | Persistent | `Vec<(Address, String)>` | delegator |
+| 53 | `Dispute(String)` | Persistent | `DisputeRecord` | attestation ID |
+| — | `BridgedSourceKey { source_chain, source_tx }` (composite key, #54) | Persistent | `String` | source chain, source tx |
 
 ---
 
@@ -1428,6 +1489,31 @@ it refreshes.
 | `set_dispute` | `set_dispute` | `Dispute(attestation_id)` |
 | `set_last_issuance_time` | `set_last_issuance_time` | `LastIssuanceTime(issuer)` |
 | `set_last_issuance_time_by_claim_type` | `set_last_issuance_time_by_claim_type` | `ClaimTypeIssuanceKey{issuer, claim_type}` |
+
+### Maximum TTL clamp and keeper re-extension
+
+Persistent TTL extensions are silently clamped by the host to the network's
+`max_entry_ttl` (roughly 6 months on mainnet). A single call to
+`extend_attestation_ttl_for_expiry` can therefore never keep a long-lived
+attestation (e.g. a one-year KYC) live for its full expiration window — the
+extension is clamped to `max_entry_ttl`, and the entry is re-archived once that
+window elapses unless it is extended again.
+
+To cover long expirations, the contract provides `bump_attestation_ttl(id)`,
+a **permissionless** entry point that re-extends the attestation record and all
+of its related keys (`ValidAttestations(subject)`, the subject and issuer
+chunk indexes, `AuditLog(id)`, `AttestationHistory(id)`) out to the attestation's
+expiration (clamped to `max_entry_ttl` per call). A keeper job should call
+`bump_attestation_ttl` for every long-lived attestation on a periodic schedule
+(at least once per configured `ttl_days`, and well before expiration). See
+`examples/issuer-cli` for the `bump-ttl` command and a documented keeper
+procedure.
+
+Attestations are created and renewed with their expiry-aware TTL already
+applied (`create_*`, `renew_attestation`, `update_expiration`, bundles,
+batches, imports and multisig all call `extend_attestation_ttl_for_expiry`),
+so fresh entries start covered; the keeper is only needed for periodic
+re-extension beyond the host's clamp.
 
 ### Implications for archival node operators
 

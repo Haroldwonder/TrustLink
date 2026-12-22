@@ -54,6 +54,18 @@ export class InvalidNumericValueError extends TrustLinkError {
   }
 }
 
+/**
+ * Error thrown when a jurisdiction code is invalid.
+ */
+export class InvalidJurisdictionError extends TrustLinkError {
+  constructor(code: string, reason?: string) {
+    super(
+      `Invalid jurisdiction code: "${code}"${reason ? ` (${reason})` : ""}`
+    );
+    this.name = "InvalidJurisdictionError";
+  }
+}
+
 // ─── Validation Helpers ─────────────────────────────────────────────────────
 
 // Stellar address pattern: starts with G, followed by 56 chars from the
@@ -183,7 +195,34 @@ export function validateAttestationId(id: string): void {
   }
 
   const trimmed = id.trim();
-  if (trimmed.length === 0) {
-    throw new TrustLinkError("Attestation ID cannot be empty");
+  if (!/^(?:[0-9a-f]{32}|[0-9a-f]{64})$/.test(trimmed)) {
+    throw new TrustLinkError(
+      "Attestation ID must be 32 or 64 lowercase hexadecimal characters"
+    );
+  }
+}
+
+// ISO 3166-1 alpha-2 jurisdiction code pattern: exactly two uppercase letters.
+const JURISDICTION_REGEX = /^[A-Z]{2}$/;
+
+/**
+ * Validates an ISO 3166-1 alpha-2 jurisdiction code.
+ * @param code - The jurisdiction code to validate (e.g. "US", "DE")
+ * @throws InvalidJurisdictionError if the code is invalid
+ */
+export function validateJurisdiction(code: string): void {
+  if (!code || typeof code !== "string") {
+    throw new InvalidJurisdictionError(String(code), "jurisdiction code is required");
+  }
+
+  if (code.length === 0) {
+    throw new InvalidJurisdictionError(code, "cannot be empty");
+  }
+
+  if (!JURISDICTION_REGEX.test(code)) {
+    throw new InvalidJurisdictionError(
+      code,
+      "must be a two-letter uppercase ISO 3166-1 alpha-2 code"
+    );
   }
 }

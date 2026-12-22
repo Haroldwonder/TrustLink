@@ -434,7 +434,7 @@ Audit status: Pending. Publish the audit details once the audit is complete.
 - **Completion Date:** [Date]
 - **Status:** Pending
 
-For security concerns, please email security@trustlink.io
+For security concerns, please email security@trustlink.dev
 ```
 
 ---

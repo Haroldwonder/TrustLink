@@ -26,6 +26,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "fuzz_attestation_requests"
+path = "fuzz_targets/fuzz_attestation_requests.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "fuzz_mock_data"
 path = "fuzz_targets/fuzz_mock_data.rs"
 test = false

@@ -38,14 +38,15 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://trustlink:trustlink@db:5432/trustlink
-      REDIS_URL: redis://redis:6379
       CONTRACT_ID: ${CONTRACT_ID}
       RPC_URL: ${RPC_URL:-https://soroban-testnet.stellar.org}
       GENESIS_LEDGER: ${GENESIS_LEDGER:-0}
       PORT: 3000
+      GQL_PORT: 4000
       REDIS_URL: redis://redis:6379
     ports:
       - "3000:3000"
+      - "4000:4000"
 
 volumes:
   pgdata:

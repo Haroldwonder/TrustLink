@@ -11,11 +11,28 @@
 //!   been set up yet, or [`Error::Unauthorized`] if the addresses differ.
 //! - [`Validation::require_issuer`] — verifies the caller is present in the
 //!   issuer registry. Returns [`Error::Unauthorized`] if not registered.
+//! - [`Validation::require_attestation_owner`] — verifies the caller is the
+//!   issuer of a specific attestation, *without* consulting the issuer
+//!   registry. Returns [`Error::Unauthorized`] if the addresses differ.
 //! - [`Validation::require_bridge`] — verifies the caller is present in the
 //!   bridge registry. Returns [`Error::Unauthorized`] if not registered.
+//!
+//! ## Registry-backed vs. ownership-based authorization
+//!
+//! Operations that *create* trust (creating, renewing or amending
+//! attestations) must be gated on current registration via
+//! [`Validation::require_issuer`] / [`Validation::require_authorized_creator`]:
+//! an off-boarded issuer must not be able to mint new claims.
+//!
+//! Operations that *reduce* trust (revoking an attestation, or shortening its
+//! validity) are safety operations and must remain available to the address
+//! that originally issued the attestation, even after an admin has removed it
+//! from the registry (issue #1508). Those paths use
+//! [`Validation::require_attestation_owner`], which authorises purely on
+//! `attestation.issuer == caller` plus `caller.require_auth()`.
 
 use crate::storage::Storage;
-use crate::types::Error;
+use crate::types::{Attestation, Error};
 use soroban_sdk::{Address, Env, String};
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -78,6 +95,38 @@ impl Validation {
         if !Storage::is_issuer(env, caller) {
             return Err(Error::Unauthorized);
         }
+        Ok(())
+    }
+
+    /// Assert that `caller` is the issuer of `attestation`, without consulting
+    /// the issuer registry.
+    ///
+    /// This is the authorization guard for *safety* operations that reduce
+    /// trust — revoking an attestation, or shortening its expiration. Such
+    /// operations must stay available to the address that originally issued
+    /// the attestation even after an admin has removed it from the registry
+    /// (issue #1508); otherwise an off-boarded issuer cannot clean up after
+    /// itself. It must **not** be used for operations that create trust
+    /// (create / renew / amend), which continue to require
+    /// [`Validation::require_issuer`] or
+    /// [`Validation::require_authorized_creator`].
+    ///
+    /// The caller's authorization is enforced via `caller.require_auth()`.
+    ///
+    /// # Errors
+    /// - [`Error::Unauthorized`] — `caller` is not the attestation's issuer.
+    pub fn require_attestation_owner(
+        env: &Env,
+        caller: &Address,
+        attestation: &Attestation,
+    ) -> Result<(), Error> {
+        caller.require_auth();
+        if &attestation.issuer != caller {
+            return Err(Error::Unauthorized);
+        }
+        // Touch `env` so the signature stays uniform with the other guards and
+        // future revisions can add environment-dependent checks.
+        let _ = env;
         Ok(())
     }
 
@@ -188,6 +237,20 @@ impl Validation {
         Ok(())
     }
 
+    /// Validate optional description string for claim type.
+    ///
+    /// # Rules
+    /// - Maximum 256 bytes.
+    ///
+    /// # Errors
+    /// - [`Error::MetadataTooLong`] — description exceeds 256 bytes.
+    pub fn validate_description(description: &String) -> Result<(), Error> {
+        if description.len() > 256 {
+            return Err(Error::MetadataTooLong);
+        }
+        Ok(())
+    }
+
     /// Validate optional metadata string.
     ///
     /// # Rules
@@ -232,22 +295,28 @@ impl Validation {
         Ok(())
     }
 
-    /// Check if a claim type is registered when required by contract config.
+    /// Check if a claim type is registered and active when required by contract config.
     ///
     /// # Errors
     /// - [`Error::InvalidClaimType`] — claim type is not registered and contract requires registration.
+    /// - [`Error::ClaimTypeDeprecated`] — claim type is registered but has been deprecated.
     pub fn require_registered_claim_type(env: &Env, claim_type: &String) -> Result<(), Error> {
         if let Some(config) = Storage::get_contract_config(env) {
             if config.require_registered_claim_type {
                 if Storage::get_claim_type(env, claim_type).is_none() {
                     return Err(Error::InvalidClaimType);
                 }
+                // Check if the claim type is deprecated
+                let status = Storage::get_claim_type_status(env, claim_type);
+                if status == crate::types::ClaimTypeStatus::Deprecated {
+                    return Err(Error::ClaimTypeDeprecated);
+                }
             }
         }
         Ok(())
     }
 
-    /// Validate that an attestation satisfies claim type constraints.
+    /// Validate claim type constraints on metadata.
     ///
     /// # Errors
     /// - [`Error::ConstraintViolation`] — metadata does not satisfy constraints.
@@ -272,6 +341,38 @@ impl Validation {
                         return Err(Error::ConstraintViolation);
                     }
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Issue #1579: Validate a `template_id` string.
+    ///
+    /// # Rules
+    /// - Minimum 1 character, maximum 256 characters.
+    /// - Only ASCII alphanumeric characters (`A-Z`, `a-z`, `0-9`) and underscores (`_`) are allowed.
+    ///
+    /// # Errors
+    /// - [`Error::InvalidTemplateId`] — length outside range or contains disallowed characters.
+    pub fn validate_template_id(template_id: &String) -> Result<(), Error> {
+        use crate::constants::{MIN_TEMPLATE_ID_LEN, MAX_TEMPLATE_ID_LEN};
+        
+        let len = template_id.len() as u32;
+        if len < MIN_TEMPLATE_ID_LEN || len > MAX_TEMPLATE_ID_LEN {
+            return Err(Error::InvalidTemplateId);
+        }
+        
+        // Check for valid characters (alphanumeric + underscore)
+        let mut buf = [0u8; 256];
+        let byte_len = len as usize;
+        template_id.copy_into_slice(&mut buf[..byte_len]);
+        
+        for &b in buf[..byte_len].iter() {
+            let is_alpha = b.is_ascii_alphabetic();
+            let is_digit = b.is_ascii_digit();
+            let is_underscore = b == b'_';
+            if !is_alpha && !is_digit && !is_underscore {
+                return Err(Error::InvalidTemplateId);
             }
         }
         Ok(())

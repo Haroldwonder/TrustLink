@@ -1,10 +1,18 @@
 #![cfg(test)]
 
 use soroban_sdk::{
-    testutils::Address as _,
+    testutils::{Address as _, EnvTestConfig},
     Address, Env, String, Vec,
 };
 use trustlink::{TrustLinkContract, TrustLinkContractClient};
+
+/// `Env` that does not write a `test_snapshots/` file when dropped.
+/// Benchmarks measure cost, not state, so their snapshots carry no signal.
+fn env_without_snapshots() -> Env {
+    Env::new_with_config(EnvTestConfig {
+        capture_snapshot_at_drop: false,
+    })
+}
 
 fn setup_contract(e: &Env) -> (TrustLinkContractClient<'_>, Address, Address, Address) {
     e.budget().reset_unlimited();
@@ -85,7 +93,7 @@ fn make_claim(e: &Env, name: &str) -> String {
 fn test_has_valid_claim_short_circuits_on_first_valid() {
     let total = 50u32;
 
-    let e_first = Env::default();
+    let e_first = env_without_snapshots();
     let (client_first, admin_first, issuer_first, subject_first) = setup_contract(&e_first);
     let target_first = seed_subject_for_short_circuit(
         &e_first,
@@ -99,7 +107,7 @@ fn test_has_valid_claim_short_circuits_on_first_valid() {
         assert!(client_first.has_valid_claim(&subject_first, &target_first));
     });
 
-    let e_last = Env::default();
+    let e_last = env_without_snapshots();
     let (client_last, admin_last, issuer_last, subject_last) = setup_contract(&e_last);
     let target_last = seed_subject_valid_last(
         &e_last,
@@ -121,7 +129,7 @@ fn test_has_valid_claim_short_circuits_on_first_valid() {
 
 #[test]
 fn benchmark_create_attestation() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, _, issuer, subject) = setup_contract(&e);
     let claim = String::from_str(&e, "KYC");
 
@@ -134,7 +142,7 @@ fn benchmark_create_attestation() {
 
 #[test]
 fn benchmark_revoke_attestation() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, _, issuer, subject) = setup_contract(&e);
     let claim = String::from_str(&e, "KYC");
 
@@ -152,7 +160,7 @@ fn benchmark_revoke_attestation() {
 #[test]
 fn benchmark_has_valid_claim_short_circuit() {
     for count in [1u32, 10, 50, 100] {
-        let e = Env::default();
+        let e = env_without_snapshots();
         let (client, admin, issuer, subject) = setup_contract(&e);
         let target_claim =
             seed_subject_for_short_circuit(&e, &client, &admin, &issuer, &subject, count);
@@ -175,7 +183,7 @@ fn benchmark_has_valid_claim_short_circuit() {
 
 #[test]
 fn benchmark_get_subject_attestations() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, admin, issuer, subject) = setup_contract(&e);
 
     client.set_limits(&admin, &20_000u32, &200u32);
@@ -196,7 +204,7 @@ fn benchmark_get_subject_attestations() {
 #[test]
 fn benchmark_has_all_claims() {
     for count in [1u32, 5, 10] {
-        let e = Env::default();
+        let e = env_without_snapshots();
         let (client, _, issuer, subject) = setup_contract(&e);
 
         let mut claims: Vec<String> = Vec::new(&e);
@@ -216,7 +224,7 @@ fn benchmark_has_all_claims() {
 
 #[test]
 fn benchmark_has_any_claim_short_circuit() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, _, issuer, subject) = setup_contract(&e);
 
     let match_claim = make_claim(&e, "MATCH");
@@ -237,7 +245,7 @@ fn benchmark_has_any_claim_short_circuit() {
 
 #[test]
 fn benchmark_has_any_claim_worst_case() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, _, issuer, subject) = setup_contract(&e);
 
     for i in 0..10u32 {
@@ -257,6 +265,65 @@ fn benchmark_has_any_claim_worst_case() {
     println!("has_any_claim worst-case (10 misses) CU: {}", cu);
 }
 
+// ── Attestation-request lifecycle benchmarks (Issue #1747) ────────────────────
+
+/// Seed `pending` open attestation requests for `issuer`, each targeting a
+/// distinct subject, so that request/fulfil/cleanup costs can be measured
+/// against a realistic backlog.
+fn seed_pending_requests(
+    e: &Env,
+    client: &TrustLinkContractClient,
+    issuer: &Address,
+    pending: u32,
+) -> Vec<Address> {
+    let mut subjects: Vec<Address> = Vec::new(e);
+    for i in 0..pending {
+        let subject = Address::generate(e);
+        let claim = String::from_str(e, &format!("PENDING_CLAIM_{}", i));
+        client.request_attestation(issuer, &subject, &claim, &None);
+        subjects.push_back(subject);
+    }
+    subjects
+}
+
+/// Benchmark the attestation request lifecycle with 1, 50 and 200 pending
+/// requests already open for the issuer.  Measures the CU cost of submitting
+/// one more request, fulfilling an existing one, and cleaning up expired ones.
+#[test]
+fn benchmark_attestation_request_lifecycle() {
+    for &pending in &[1u32, 50, 200] {
+        let e = env_without_snapshots();
+        let (client, admin, issuer, _) = setup_contract(&e);
+        client.set_limits(&admin, &20_000u32, &(pending + 10));
+
+        let seeded = seed_pending_requests(&e, &client, &issuer, pending);
+
+        // Cost of submitting a new request while `pending` are already open.
+        let new_subject = Address::generate(&e);
+        let new_claim = String::from_str(&e, "NEW_REQUEST");
+        let cu_request = measure_cu(&e, || {
+            client.request_attestation(&issuer, &new_subject, &new_claim, &None);
+        });
+
+        // Cost of fulfilling one of the pre-seeded requests.
+        let fulfil_subject = seeded.get(0).expect("seeded subject missing");
+        let fulfil_claim = String::from_str(&e, "PENDING_CLAIM_0");
+        let cu_fulfil = measure_cu(&e, || {
+            client.fulfill_request(&issuer, &fulfil_subject, &fulfil_claim, &None);
+        });
+
+        // Cost of cleaning up expired requests with `pending` open.
+        let cu_cleanup = measure_cu(&e, || {
+            client.cleanup_expired_requests(&issuer);
+        });
+
+        println!(
+            "attestation_request_lifecycle ({} pending): request={} CU, fulfil={} CU, cleanup={} CU",
+            pending, cu_request, cu_fulfil, cu_cleanup
+        );
+    }
+}
+
 #[test]
 fn benchmark_all() {
     benchmark_create_attestation();
@@ -266,13 +333,14 @@ fn benchmark_all() {
     benchmark_has_all_claims();
     benchmark_has_any_claim_short_circuit();
     benchmark_has_any_claim_worst_case();
+    benchmark_attestation_request_lifecycle();
 
     println!("All benchmarks complete. Run `cargo test --test performance -- --nocapture` to see CU results.");
 }
 
 #[test]
 fn benchmark_1000_attestations_single_subject() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, admin, issuer, subject) = setup_contract(&e);
 
     client.set_limits(&admin, &20_000u32, &1_000u32);
@@ -292,7 +360,7 @@ fn benchmark_1000_attestations_single_subject() {
 
 #[test]
 fn benchmark_batch_create_50_attestations() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, _, issuer, _) = setup_contract(&e);
 
     let mut subjects: Vec<Address> = Vec::new(&e);
@@ -318,7 +386,7 @@ fn benchmark_batch_create_50_attestations() {
 #[test]
 fn benchmark_has_valid_claim_with_valid_index() {
     let total = 100u32;
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, admin, issuer, subject) = setup_contract(&e);
     client.set_limits(&admin, &20_000u32, &(total + 10));
 
@@ -358,7 +426,7 @@ fn benchmark_has_valid_claim_with_valid_index() {
 /// #596 — batch create at 100 subjects.
 #[test]
 fn benchmark_batch_create_100_attestations() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, admin, issuer, _) = setup_contract(&e);
     client.set_limits(&admin, &500u32, &10u32);
 
@@ -383,7 +451,7 @@ fn benchmark_batch_create_100_attestations() {
 /// #596 — batch create at 200 subjects.
 #[test]
 fn benchmark_batch_create_200_attestations() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, admin, issuer, _) = setup_contract(&e);
     client.set_limits(&admin, &500u32, &10u32);
 
@@ -416,7 +484,7 @@ fn benchmark_batch_create_200_attestations() {
 #[test]
 fn benchmark_batch_create_cu_per_subject() {
     for &size in &[50u32, 100, 200] {
-        let e = Env::default();
+        let e = env_without_snapshots();
         let (client, admin, issuer, _) = setup_contract(&e);
         client.set_limits(&admin, &500u32, &10u32);
 
@@ -442,7 +510,7 @@ fn benchmark_batch_create_cu_per_subject() {
 
 #[test]
 fn benchmark_paginate_10000_issuer_attestations() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, admin, issuer, _) = setup_contract(&e);
 
     client.set_limits(&admin, &10_001u32, &10_001u32);
@@ -475,7 +543,7 @@ fn benchmark_paginate_10000_issuer_attestations() {
 /// Baseline cost for creating a single-claim attestation bundle.
 #[test]
 fn benchmark_create_attestation_bundle_single_claim() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, _, issuer, subject) = setup_contract(&e);
 
     let claim_types = soroban_sdk::vec![&e, String::from_str(&e, "KYC_PASSED")];
@@ -494,7 +562,7 @@ fn benchmark_create_attestation_bundle_single_claim() {
 #[test]
 fn benchmark_create_attestation_bundle_scaling() {
     for &n in &[1u32, 3, 5, 10] {
-        let e = Env::default();
+        let e = env_without_snapshots();
         let (client, _, issuer, subject) = setup_contract(&e);
 
         let mut claim_types: soroban_sdk::Vec<String> = soroban_sdk::Vec::new(&e);
@@ -526,7 +594,7 @@ fn benchmark_create_attestation_bundle_scaling() {
 /// Baseline cost to register an attestation template.
 #[test]
 fn benchmark_create_template() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, _, issuer, _) = setup_contract(&e);
 
     let template = trustlink::types::AttestationTemplate {
@@ -551,7 +619,7 @@ fn benchmark_create_template() {
 /// create_attestation call.
 #[test]
 fn benchmark_create_attestation_from_template() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, _, issuer, subject) = setup_contract(&e);
 
     let template = trustlink::types::AttestationTemplate {
@@ -579,7 +647,7 @@ fn benchmark_create_attestation_from_template() {
 /// (admin1 + admin2) which is the minimum to reach simple-majority quorum.
 #[test]
 fn benchmark_create_council_proposal() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, admin, issuer, _) = setup_contract(&e);
 
     // A second admin is needed so that quorum (⌈2/2⌉+1 = 2) is reachable.
@@ -601,7 +669,7 @@ fn benchmark_create_council_proposal() {
 /// where the quorum check and timelock-start logic runs.
 #[test]
 fn benchmark_approve_council_proposal() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, admin, issuer, _) = setup_contract(&e);
 
     let admin2 = soroban_sdk::Address::generate(&e);
@@ -624,7 +692,7 @@ fn benchmark_approve_council_proposal() {
 /// Zero timelock (default) so execute runs immediately after approval.
 #[test]
 fn benchmark_execute_council_action() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, admin, issuer, _) = setup_contract(&e);
 
     let admin2 = soroban_sdk::Address::generate(&e);
@@ -653,7 +721,7 @@ fn benchmark_execute_council_action() {
 /// sets the floor for regression comparisons.
 #[test]
 fn benchmark_get_confidence_score_basic() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, _, issuer, subject) = setup_contract(&e);
 
     let claim = String::from_str(&e, "KYC_PASSED");
@@ -672,7 +740,7 @@ fn benchmark_get_confidence_score_basic() {
 /// which exercises the reputation-factor branch of the decay calculation.
 #[test]
 fn benchmark_get_confidence_score_with_revocations() {
-    let e = Env::default();
+    let e = env_without_snapshots();
     let (client, admin, issuer, subject) = setup_contract(&e);
 
     // Allow enough attestations per issuer/subject for the revocation seeding.
