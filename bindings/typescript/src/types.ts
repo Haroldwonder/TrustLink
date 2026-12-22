@@ -73,6 +73,63 @@ export interface AuditEntry {
   details: string | null;
 }
 
+export interface AttestationVersion {
+  /** Version number of this attestation */
+  version: number;
+  /** Attestation ID this version belongs to */
+  attestation_id: string;
+  /** Issuer who created this version */
+  issuer: string;
+  /** Subject of the attestation */
+  subject: string;
+  /** Claim type of the attestation */
+  claim_type: string;
+  /** Timestamp when this version was created */
+  timestamp: bigint;
+  /** Expiration timestamp, if any */
+  expiration: bigint | null;
+  /** Metadata attached to this version, if any */
+  metadata: string | null;
+  /** Optional: shared bundle ID if created as part of a bundle */
+  bundle_id: string | null;
+}
+
+export interface CreateAttestationValidFromParams {
+  issuer: string;
+  subject: string;
+  claim_type: string;
+  timestamp: bigint;
+  expiration: bigint | null;
+  valid_from: bigint;
+  metadata: string | null;
+  tags: string[] | null;
+  bundle_id: string | null;
+}
+
+export interface CreateAttestationVersionedParams {
+  issuer: string;
+  subject: string;
+  claim_type: string;
+  timestamp: bigint;
+  expiration: bigint | null;
+  metadata: string | null;
+  tags: string[] | null;
+  bundle_id: string | null;
+}
+
+export interface CreateAttestationJurisdictionParams {
+  issuer: string;
+  subject: string;
+  claim_type: string;
+  timestamp: bigint;
+  expiration: bigint | null;
+  /** ISO 3166-1 alpha-2 country code (validated client-side) */
+  jurisdiction: string;
+  metadata: string | null;
+  tags: string[] | null;
+  bundle_id: string | null;
+}
+
 export interface AttestationBundle {
   /** Unique bundle identifier */
   id: string;
@@ -162,6 +219,29 @@ export interface MultiSigProposal {
   expires_at: bigint;
   finalized: boolean;
   cancelled: boolean;
+}
+
+/** Status of an attestation request. */
+export enum RequestStatus {
+  Pending = "Pending",
+  Fulfilled = "Fulfilled",
+  Rejected = "Rejected",
+  Cancelled = "Cancelled",
+  Expired = "Expired",
+}
+
+/** A pull-based attestation request submitted by a subject to a registered issuer. */
+export interface AttestationRequest {
+  id: string;
+  subject: string;
+  issuer: string;
+  claim_type: string;
+  timestamp: bigint;
+  expires_at: bigint;
+  status: RequestStatus;
+  rejection_reason: string | null;
+  /** Optional SHA-256 hash of supporting documents (64 hex chars). */
+  evidence_hash: string | null;
 }
 
 export interface TtlConfig {

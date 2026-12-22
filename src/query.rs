@@ -6,15 +6,29 @@ use crate::events::Events;
 use crate::storage::Storage;
 use crate::types::{
     Attestation, AttestationStatus, AttestationVersionSnapshot, AuditEntry, Delegation,
-    DisputeRecord, Error, GlobalStats, RevocationList, RevocationListFormat,
+    DisputeRecord, DisputeStatus, Error, GlobalStats, RevocationList, RevocationListFormat,
 };
 use crate::validation::Validation;
+
+/// Issue #1507: Returns `true` only if `issuer` is still a registered issuer.
+///
+/// Attestations issued by an issuer that has since been removed are treated as
+/// invalid by every `has_*` / `get_*` validity query in this module (Option A,
+/// strict semantics). This ensures that removing a compromised or misbehaving
+/// issuer immediately invalidates all attestations it previously issued, without
+/// requiring per-attestation revocation.
+fn is_issuer_active(env: &Env, issuer: &Address) -> bool {
+    Storage::get_issuer(env, issuer).is_some()
+}
 
 /// Returns `true` if the subject holds at least one valid attestation for `claim_type`.
 ///
 /// Loads the subject's attestation index, then iterates entries in insertion order.
 /// Returns immediately on the first matching attestation with status
 /// [`AttestationStatus::Valid`] (short-circuit evaluation).
+///
+/// **Issuer liveness (Issue #1507):** an attestation is only considered valid if
+/// its issuer is still registered. Attestations from removed issuers are skipped.
 ///
 /// **Complexity:** O(n) in the worst case, where n is the number of attestations
 /// indexed for the subject. Loading the subject index is O(n), and the attestation
@@ -32,7 +46,9 @@ pub fn has_valid_claim(env: &Env, subject: Address, claim_type: String) -> bool 
             if attestation.claim_type != claim_type {
                 continue;
             }
-            if attestation.get_status(current_time) == AttestationStatus::Valid {
+            if attestation.get_status(current_time) == AttestationStatus::Valid
+                && is_issuer_active(env, &attestation.issuer)
+            {
                 maybe_trigger_expiration_hook(
                     env,
                     &subject,
@@ -47,13 +63,17 @@ pub fn has_valid_claim(env: &Env, subject: Address, claim_type: String) -> bool 
     false
 }
 
+/// Returns `true` if the subject holds a valid `claim_type` attestation issued by
+/// `issuer`. Attestations from removed issuers are treated as invalid (Issue #1507).
 pub fn has_valid_claim_from_issuer(env: &Env, subject: Address, claim_type: String, issuer: Address) -> bool {
     let attestation_ids = Storage::get_valid_attestations(env, &subject);
     let current_time = env.ledger().timestamp();
     for attestation_id in attestation_ids.iter() {
         if let Ok(attestation) = Storage::get_attestation(env, &attestation_id) {
             if attestation.claim_type == claim_type && attestation.issuer == issuer {
-                if attestation.get_status(current_time) == AttestationStatus::Valid {
+                if attestation.get_status(current_time) == AttestationStatus::Valid
+                    && is_issuer_active(env, &attestation.issuer)
+                {
                     maybe_trigger_expiration_hook(
                         env,
                         &subject,
@@ -69,6 +89,8 @@ pub fn has_valid_claim_from_issuer(env: &Env, subject: Address, claim_type: Stri
     false
 }
 
+/// Returns `true` if the subject holds a valid attestation for any of `claim_types`.
+/// Attestations from removed issuers are treated as invalid (Issue #1507).
 pub fn has_any_claim(env: &Env, subject: Address, claim_types: Vec<String>) -> bool {
     if claim_types.is_empty() {
         return false;
@@ -80,6 +102,7 @@ pub fn has_any_claim(env: &Env, subject: Address, claim_types: Vec<String>) -> b
             if let Ok(attestation) = Storage::get_attestation(env, &attestation_id) {
                 if attestation.claim_type == claim_type
                     && attestation.get_status(current_time) == AttestationStatus::Valid
+                    && is_issuer_active(env, &attestation.issuer)
                 {
                     maybe_trigger_expiration_hook(
                         env,
@@ -96,6 +119,8 @@ pub fn has_any_claim(env: &Env, subject: Address, claim_types: Vec<String>) -> b
     false
 }
 
+/// Returns `true` if the subject holds a valid attestation for every entry in
+/// `claim_types`. Attestations from removed issuers are treated as invalid (Issue #1507).
 pub fn has_all_claims(env: &Env, subject: Address, claim_types: Vec<String>) -> bool {
     if claim_types.is_empty() { return true; }
     let attestation_ids = Storage::get_valid_attestations(env, &subject);
@@ -105,6 +130,7 @@ pub fn has_all_claims(env: &Env, subject: Address, claim_types: Vec<String>) -> 
             if let Ok(attestation) = Storage::get_attestation(env, &attestation_id) {
                 if attestation.claim_type == claim_type
                     && attestation.get_status(current_time) == AttestationStatus::Valid
+                    && is_issuer_active(env, &attestation.issuer)
                 {
                     continue 'claims;
                 }
@@ -113,6 +139,66 @@ pub fn has_all_claims(env: &Env, subject: Address, claim_types: Vec<String>) -> 
         return false;
     }
     true
+}
+
+/// Issue #1567: Check if a subject has a valid attestation of a specific claim type that is NOT under dispute.
+/// Verifiers can use this to enforce "valid and not under dispute" semantics.
+/// Attestations from removed issuers are treated as invalid (Issue #1507).
+pub fn has_valid_undisputed_claim(env: &Env, subject: Address, claim_type: String) -> bool {
+    let attestation_ids = Storage::get_valid_attestations(env, &subject);
+    let current_time = env.ledger().timestamp();
+
+    for attestation_id in attestation_ids.iter() {
+        if let Ok(attestation) = Storage::get_attestation(env, &attestation_id) {
+            if attestation.claim_type != claim_type {
+                continue;
+            }
+            if attestation.get_status(current_time) == AttestationStatus::Valid
+                && is_issuer_active(env, &attestation.issuer)
+            {
+                // Check that there is no open dispute on this attestation
+                if let Some(dispute) = Storage::get_dispute(env, &attestation_id) {
+                    // Skip this attestation if there's an open dispute
+                    if dispute.status == DisputeStatus::Open {
+                        continue;
+                    }
+                }
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Issue #1567: Check if a subject has a valid attestation from a specific issuer of a given claim type
+/// that is NOT under dispute. Attestations from removed issuers are treated as
+/// invalid (Issue #1507).
+pub fn has_undisputed_claim_from(
+    env: &Env,
+    subject: Address,
+    claim_type: String,
+    issuer: Address,
+) -> bool {
+    let attestation_ids = Storage::get_valid_attestations(env, &subject);
+    let current_time = env.ledger().timestamp();
+    for attestation_id in attestation_ids.iter() {
+        if let Ok(attestation) = Storage::get_attestation(env, &attestation_id) {
+            if attestation.claim_type == claim_type && attestation.issuer == issuer {
+                if attestation.get_status(current_time) == AttestationStatus::Valid
+                    && is_issuer_active(env, &attestation.issuer)
+                {
+                    // Check that there is no open dispute on this attestation
+                    if let Some(dispute) = Storage::get_dispute(env, &attestation_id) {
+                        if dispute.status == DisputeStatus::Open {
+                            continue;
+                        }
+                    }
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Check if multiple subjects all have a valid attestation for the given claim type.
@@ -160,18 +246,38 @@ pub fn get_attestation_status(env: &Env, attestation_id: String) -> Result<Attes
     Ok(status)
 }
 
-pub fn get_subject_attestations(env: &Env, subject: Address, start: u32, limit: u32) -> Vec<String> {
-    // Use the chunked index: loads only the chunks that overlap [start, start+limit).
-    let ids = crate::storage::ChunkedIndex::get_subject_page(env, &subject, start, limit);
-    let mut result = Vec::new(env);
-    for id in ids.iter() {
+/// Fetch up to `limit` non-deleted attestation IDs for `subject`, returning the
+/// slice `filtered[start..start+limit]` of the non-deleted index.
+///
+/// **Page-full guarantee:** the returned page contains exactly `limit` items
+/// unless the end of the (non-deleted) index has been reached. Deleted IDs (and
+/// any IDs whose record can't be loaded) are excluded from the index entirely,
+/// so they neither shrink the page nor cause duplicates across pages. This makes
+/// the function safe for cursor pagination where `start` advances by the number
+/// of items returned (as the SDK's [`iterateSubjectAttestations`] does).
+///
+/// `start` is an offset into the *filtered* result set (deleted IDs excluded),
+/// not into the underlying chunked index.
+fn subject_page_filtered(env: &Env, subject: &Address, start: u32, limit: u32) -> Vec<String> {
+    let all_ids = crate::storage::ChunkedIndex::get_subject_all(env, subject);
+    let mut filtered = Vec::new(env);
+    // Only need to collect up to `start + limit` live IDs to satisfy the page.
+    let needed = start.saturating_add(limit);
+    for id in all_ids.iter() {
+        if filtered.len() >= needed as usize {
+            break;
+        }
         if let Ok(a) = Storage::get_attestation(env, &id) {
             if !a.deleted {
-                result.push_back(id);
+                filtered.push_back(id);
             }
         }
     }
-    result
+    crate::storage::paginate(env, &filtered, start, limit)
+}
+
+pub fn get_subject_attestations(env: &Env, subject: Address, start: u32, limit: u32) -> Vec<String> {
+    subject_page_filtered(env, &subject, start, limit)
 }
 
 /// Search the subject's attestations between `from_ts` and `to_ts`, excluding deleted records.
@@ -189,7 +295,7 @@ pub fn get_attestations_in_range(
     start: u32,
     limit: u32,
 ) -> Vec<Attestation> {
-    let attestation_ids = Storage::get_subject_attestations(env, &subject);
+    let attestation_ids = crate::storage::ChunkedIndex::get_subject_all(env, &subject);
     let mut filtered_ids = Vec::new(env);
     for id in attestation_ids.iter() {
         if let Ok(attestation) = Storage::get_attestation(env, &id) {
@@ -230,7 +336,7 @@ pub fn get_attestations_in_range_after(
         return Vec::new(env);
     }
 
-    let attestation_ids = Storage::get_subject_attestations(env, &subject);
+    let attestation_ids = crate::storage::ChunkedIndex::get_subject_all(env, &subject);
     let mut filtered = Vec::new(env);
     for id in attestation_ids.iter() {
         if let Ok(attestation) = Storage::get_attestation(env, &id) {
@@ -279,7 +385,8 @@ pub fn get_attestations_in_range_after(
     }
 
     let mut result = Vec::new(env);
-    let end = (start_index + limit).min(filtered.len());
+    // Use saturating_add to prevent overflow when limit is very large (e.g. u32::MAX).
+    let end = start_index.saturating_add(limit).min(filtered.len());
     for i in start_index..end {
         if let Some(attestation) = filtered.get(i) {
             result.push_back(attestation.clone());
@@ -289,7 +396,7 @@ pub fn get_attestations_in_range_after(
 }
 
 pub fn get_attestations_by_tag(env: &Env, subject: Address, tag: String) -> Vec<String> {
-    let attestation_ids = Storage::get_subject_attestations(env, &subject);
+    let attestation_ids = crate::storage::ChunkedIndex::get_subject_all(env, &subject);
     let mut result = Vec::new(env);
     for id in attestation_ids.iter() {
         if let Ok(attestation) = Storage::get_attestation(env, &id) {
@@ -314,7 +421,7 @@ pub fn get_attestations_by_jurisdiction(
     start: u32,
     limit: u32,
 ) -> Vec<String> {
-    let attestation_ids = Storage::get_subject_attestations(env, &subject);
+    let attestation_ids = crate::storage::ChunkedIndex::get_subject_all(env, &subject);
     let mut filtered = Vec::new(env);
     for id in attestation_ids.iter() {
         if let Ok(attestation) = Storage::get_attestation(env, &id) {
@@ -329,30 +436,54 @@ pub fn get_attestations_by_jurisdiction(
     crate::storage::paginate(env, &filtered, start, limit)
 }
 
-pub fn get_issuer_attestations(env: &Env, issuer: Address, start: u32, limit: u32) -> Vec<String> {
-    // Use the chunked index: loads only the chunks that overlap [start, start+limit).
-    let ids = crate::storage::ChunkedIndex::get_issuer_page(env, &issuer, start, limit);
-    let mut result = Vec::new(env);
-    for id in ids.iter() {
+/// Fetch up to `limit` non-deleted attestation IDs for `issuer`, returning the
+/// slice `filtered[start..start+limit]` of the non-deleted index.
+///
+/// **Page-full guarantee:** the returned page contains exactly `limit` items
+/// unless the end of the (non-deleted) index has been reached. Deleted IDs are
+/// excluded from the index entirely, so they neither shrink the page nor cause
+/// duplicates across pages.
+///
+/// `start` is an offset into the *filtered* result set (deleted IDs excluded),
+/// not into the underlying chunked index.
+fn issuer_page_filtered(env: &Env, issuer: &Address, start: u32, limit: u32) -> Vec<String> {
+    let all_ids = crate::storage::ChunkedIndex::get_issuer_all(env, issuer);
+    let mut filtered = Vec::new(env);
+    let needed = start.saturating_add(limit);
+    for id in all_ids.iter() {
+        if filtered.len() >= needed as usize {
+            break;
+        }
         if let Ok(a) = Storage::get_attestation(env, &id) {
             if !a.deleted {
-                result.push_back(id);
+                filtered.push_back(id);
             }
         }
     }
-    result
+    crate::storage::paginate(env, &filtered, start, limit)
+}
+
+pub fn get_issuer_attestations(env: &Env, issuer: Address, start: u32, limit: u32) -> Vec<String> {
+    issuer_page_filtered(env, &issuer, start, limit)
 }
 
 pub fn get_issuer_attestation_count(env: &Env, issuer: Address) -> u32 {
-    Storage::get_issuer_attestations(env, &issuer).len()
+    // Use the chunked index so revoked/deleted attestations that have been
+    // removed from it are not counted (fixes the stale flat-list bug).
+    crate::storage::ChunkedIndex::issuer_count(env, &issuer)
 }
 
+/// Returns the distinct claim types for which `subject` holds a valid attestation.
+/// Attestations from removed issuers are treated as invalid (Issue #1507).
 pub fn get_valid_claims(env: &Env, subject: Address) -> Vec<String> {
     let current_time = env.ledger().timestamp();
     let mut result = Vec::new(env);
-    for attestation_id in Storage::get_subject_attestations(env, &subject).iter() {
+    for attestation_id in crate::storage::ChunkedIndex::get_subject_all(env, &subject).iter() {
         if let Ok(attestation) = Storage::get_attestation(env, &attestation_id) {
-            if !attestation.deleted && attestation.get_status(current_time) == AttestationStatus::Valid {
+            if !attestation.deleted
+                && attestation.get_status(current_time) == AttestationStatus::Valid
+                && is_issuer_active(env, &attestation.issuer)
+            {
                 let mut already_present = false;
                 for existing in result.iter() {
                     if existing == attestation.claim_type {
@@ -369,8 +500,10 @@ pub fn get_valid_claims(env: &Env, subject: Address) -> Vec<String> {
     result
 }
 
+/// Returns the most recent valid attestation of `claim_type` for `subject`.
+/// Attestations from removed issuers are treated as invalid (Issue #1507).
 pub fn get_attestation_by_type(env: &Env, subject: Address, claim_type: String) -> Option<Attestation> {
-    let attestation_ids = Storage::get_subject_attestations(env, &subject);
+    let attestation_ids = crate::storage::ChunkedIndex::get_subject_all(env, &subject);
     let current_time = env.ledger().timestamp();
     let mut index = attestation_ids.len();
     while index > 0 {
@@ -380,6 +513,7 @@ pub fn get_attestation_by_type(env: &Env, subject: Address, claim_type: String) 
                 if !attestation.deleted
                     && attestation.claim_type == claim_type
                     && attestation.get_status(current_time) == AttestationStatus::Valid
+                    && is_issuer_active(env, &attestation.issuer)
                 {
                     return Some(attestation);
                 }
@@ -389,21 +523,48 @@ pub fn get_attestation_by_type(env: &Env, subject: Address, claim_type: String) 
     None
 }
 
+/// Issue #1507: Emergency admin path to revoke every attestation issued by `issuer`.
+///
+/// This is intended as the response to a compromised or misbehaving issuer. It
+/// requires admin authorization, iterates the issuer's attestation index, and
+/// revokes each non-deleted, non-revoked attestation via the standard revocation
+/// path (which also updates indexes, stats and emits events).
+///
+/// Returns the number of attestations revoked.
+pub fn revoke_all_from_issuer(env: &Env, admin: Address, issuer: Address) -> Result<u32, Error> {
+    admin.require_auth();
+    Validation::require_admin(env, &admin)?;
+
+    let attestation_ids = crate::storage::ChunkedIndex::get_issuer_all(env, &issuer);
+    let mut revoked_count: u32 = 0;
+
+    for attestation_id in attestation_ids.iter() {
+        if let Ok(attestation) = Storage::get_attestation(env, &attestation_id) {
+            if attestation.deleted || attestation.revoked {
+                continue;
+            }
+            crate::attestation::revoke_attestation(
+                env,
+                admin.clone(),
+                attestation_id.clone(),
+                String::from_str(env, "issuer removed: emergency revocation"),
+            )?;
+            revoked_count += 1;
+        }
+    }
+
+    Ok(revoked_count)
+}
+
 pub fn get_subject_attestation_count(env: &Env, subject: Address) -> u32 {
     crate::storage::ChunkedIndex::subject_count(env, &subject)
 }
 
 pub fn get_valid_claim_count(env: &Env, subject: Address) -> u32 {
-    let current_time = env.ledger().timestamp();
-    let mut count = 0u32;
-    for attestation_id in Storage::get_subject_attestations(env, &subject).iter() {
-        if let Ok(attestation) = Storage::get_attestation(env, &attestation_id) {
-            if !attestation.deleted && attestation.get_status(current_time) == AttestationStatus::Valid {
-                count += 1;
-            }
-        }
-    }
-    count
+    // Issue #1570: Fixed to return distinct claim types (matching get_valid_claims().len())
+    // Previously this counted total attestations, creating a mismatch with get_valid_claims
+    let valid_claims = get_valid_claims(env, subject);
+    valid_claims.len() as u32
 }
 
 pub fn get_global_stats(env: &Env) -> GlobalStats {
@@ -446,7 +607,7 @@ pub fn get_expiring_attestations(
     let current_time = env.ledger().timestamp();
     let window_end = current_time + (within_days as u64) * SECS_PER_DAY;
 
-    let attestation_ids = Storage::get_subject_attestations(env, &subject);
+    let attestation_ids = crate::storage::ChunkedIndex::get_subject_all(env, &subject);
     let mut filtered = Vec::new(env);
 
     for id in attestation_ids.iter() {
@@ -515,7 +676,8 @@ pub fn get_issuer_expiring_attestations(
     let current_time = env.ledger().timestamp();
     let window_end = current_time + (days_window as u64) * SECS_PER_DAY;
 
-    let attestation_ids = Storage::get_issuer_attestations(env, &issuer);
+    // Use the chunked index so revoked attestations removed from it are excluded.
+    let attestation_ids = crate::storage::ChunkedIndex::get_issuer_all(env, &issuer);
     let mut filtered = Vec::new(env);
 
     for id in attestation_ids.iter() {
@@ -575,6 +737,7 @@ pub fn dispute_attestation(
 ) -> Result<(), Error> {
     use crate::errors::Error as E;
     use crate::events::Events;
+    use crate::types::{DisputeRecord, DisputeStatus, AuditAction, AuditEntry};
 
     subject.require_auth();
 
@@ -585,9 +748,21 @@ pub fn dispute_attestation(
     if attestation.deleted {
         return Err(E::NotFound);
     }
-    if Storage::get_dispute(env, &attestation_id).is_some() {
-        return Err(E::AlreadyDisputed);
+    
+    // Issue #1567: Check if there's already an open dispute
+    if let Some(existing) = Storage::get_dispute(env, &attestation_id) {
+        if existing.status == DisputeStatus::Open {
+            return Err(E::AlreadyDisputed);
+        }
     }
+    
+    // Issue #1567: Reject disputes on revoked or expired attestations
+    let current_time = env.ledger().timestamp();
+    let status = attestation.get_status(current_time);
+    if status == AttestationStatus::Revoked || status == AttestationStatus::Expired {
+        return Err(E::InvalidAttestation); // or new error: CannotDisputeRevoked/Expired
+    }
+    
     if reason.len() > 256 {
         return Err(E::MetadataTooLong);
     }
@@ -600,8 +775,22 @@ pub fn dispute_attestation(
         subject: subject.clone(),
         reason: reason.clone(),
         disputed_at: timestamp,
+        status: DisputeStatus::Open,
+        resolved_by: None,
+        resolved_at: None,
+        resolution_note: None,
     };
     Storage::set_dispute(env, &attestation_id, &record);
+    
+    // Issue #1566: Add dispute to audit log
+    let audit_entry = AuditEntry {
+        action: AuditAction::Disputed,
+        actor: subject.clone(),
+        timestamp,
+        details: Some(reason.clone()),
+    };
+    Storage::append_audit_entry(env, &attestation_id, &audit_entry);
+    
     Events::dispute_raised(env, &attestation_id, &subject, &reason, timestamp);
     Ok(())
 }
@@ -618,6 +807,8 @@ pub fn dispute_attestation(
 /// - `issuer` — the issuer address whose revocations to export
 /// - `claim_type` — optional claim type filter (None = all claim types)
 /// - `format` — the desired output format
+/// - `start` — zero-based offset into the issuer's attestation history
+/// - `limit` — maximum number of history entries to inspect
 ///
 /// # Returns
 /// A `RevocationList` containing:
@@ -626,31 +817,37 @@ pub fn dispute_attestation(
 /// - Unix timestamp when this list was generated
 /// - List of revoked attestation IDs
 /// - Optional bitstring encoding when format is Bitstring
-/// - Total attestation count at time of export
+/// - Attestation count included in this page
 /// - Revoked count
 ///
-/// # Errors
-/// Returns `Error::Unauthorized` if the caller is not the issuer or an admin.
-/// Returns `Error::NotFound` if the issuer is not registered.
+/// This is a public read and accepts both registered and former issuers.
+///
 pub fn export_revocation_list(
     env: &Env,
     issuer: Address,
     claim_type: Option<String>,
     format: RevocationListFormat,
+    start: u32,
+    limit: u32,
 ) -> Result<RevocationList, Error> {
-    // Auth check: caller must be issuer or admin
-    issuer.require_auth();
-    Validation::require_issuer(env, &issuer)?;
+    const MAX_PAGE_SIZE: u32 = 100;
+    if limit == 0 || limit > MAX_PAGE_SIZE {
+        return Err(Error::LimitExceeded);
+    }
 
     let current_time = env.ledger().timestamp();
 
-    // Get all attestations for this issuer
-    let attestation_ids = Storage::get_issuer_attestations(env, &issuer);
+    // Use the chunked index so revoked attestations removed from it are not
+    // double-counted in the total (fixes stale flat-list divergence).
+    let attestation_ids = crate::storage::ChunkedIndex::get_issuer_all(env, &issuer);
     let mut revoked_ids: Vec<String> = Vec::new(env);
     let mut total_count: u64 = 0;
 
     for attestation_id in attestation_ids.iter() {
         if let Ok(attestation) = Storage::get_attestation(env, &attestation_id) {
+            if attestation.issuer != issuer {
+                continue;
+            }
             // Skip deleted records
             if attestation.deleted {
                 continue;

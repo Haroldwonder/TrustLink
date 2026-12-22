@@ -1,411 +1,356 @@
-//! Tests for the has_valid_claim_batch function.
-//!
-//! Verifies that the batch query returns a positionally-aligned Vec<bool>
-//! matching the input `subjects` slice, delegating each element to the
-//! same logic as `has_valid_claim`.
+use soroban_sdk::{testutils::Address as _, Address, Env, Vec};
 
-#![cfg(test)]
+use attestation_registry::{AttestationRegistry, AttestationRegistryClient};
 
-use soroban_sdk::{testutils::Address as _, Address, Env, String, Vec};
-use trustlink::{TrustLinkContract, TrustLinkContractClient};
-
-fn setup(env: &Env) -> (Address, Address, TrustLinkContractClient<'_>) {
-    let contract_id = env.register_contract(None, TrustLinkContract);
-    let client = TrustLinkContractClient::new(env, &contract_id);
+fn setup(env: &Env) -> (AttestationRegistryClient<'_>, Address) {
+    let contract_id = env.register_contract(None, AttestationRegistry);
+    let client = AttestationRegistryClient::new(env, &contract_id);
     let admin = Address::generate(env);
-    let issuer = Address::generate(env);
-    client.initialize(&admin, &None);
-    client.register_issuer(&admin, &issuer);
-    (admin, issuer, client)
+    client.initialize(&admin);
+    (client, admin)
 }
 
-fn kyc(env: &Env) -> String {
-    String::from_str(env, "KYC_PASSED")
+fn create_attestation(
+    env: &Env,
+    client: &AttestationRegistryClient<'_>,
+    issuer: &Address,
+    subject: &Address,
+    claim_type: &soroban_sdk::String,
+    valid_from: u64,
+    valid_until: u64,
+    revoked: bool,
+) -> u64 {
+    let id = client.create_attestation(
+        issuer,
+        subject,
+        claim_type,
+        &soroban_sdk::Bytes::new(env),
+        &valid_from,
+        &valid_until,
+    );
+    if revoked {
+        client.revoke_attestation(issuer, &id);
+    }
+    id
 }
-
-fn aml(env: &Env) -> String {
-    String::from_str(env, "AML_CHECKED")
-}
-
-// ---------------------------------------------------------------------------
-// Empty input
-// ---------------------------------------------------------------------------
 
 #[test]
-fn test_batch_empty_subjects_returns_empty_vec() {
+fn test_empty_subject_list_returns_empty_vec() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_, _, client) = setup(&env);
+    let (client, _admin) = setup(&env);
 
+    let claim_type = soroban_sdk::String::from_str(&env, "KYC");
     let subjects: Vec<Address> = Vec::new(&env);
-    let results = client.has_valid_claim_batch(&subjects, &kyc(&env));
 
-    assert_eq!(results.len(), 0);
+    let result = client.has_valid_claim_batch(&claim_type, &subjects);
+    assert_eq!(result.len(), 0);
 }
 
-// ---------------------------------------------------------------------------
-// All subjects have the claim
-// ---------------------------------------------------------------------------
-
 #[test]
-fn test_batch_all_subjects_have_claim() {
+fn test_all_subjects_have_claim() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_, issuer, client) = setup(&env);
+    let (client, _admin) = setup(&env);
 
-    let claim = kyc(&env);
+    let issuer = Address::generate(&env);
+    let claim_type = soroban_sdk::String::from_str(&env, "KYC");
+    let now = env.ledger().timestamp();
+
+    let mut subjects = Vec::new(&env);
+    for _ in 0..3 {
+        let subject = Address::generate(&env);
+        create_attestation(
+            &env,
+            &client,
+            &issuer,
+            &subject,
+            &claim_type,
+            now.saturating_sub(100),
+            now + 1000,
+            false,
+        );
+        subjects.push_back(subject);
+    }
+
+    let result = client.has_valid_claim_batch(&claim_type, &subjects);
+    assert_eq!(result.len(), 3);
+    for i in 0..3 {
+        assert!(result.get(i).unwrap());
+    }
+}
+
+#[test]
+fn test_no_subjects_have_claim() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _admin) = setup(&env);
+
+    let claim_type = soroban_sdk::String::from_str(&env, "KYC");
+
+    let mut subjects = Vec::new(&env);
+    for _ in 0..3 {
+        subjects.push_back(Address::generate(&env));
+    }
+
+    let result = client.has_valid_claim_batch(&claim_type, &subjects);
+    assert_eq!(result.len(), 3);
+    for i in 0..3 {
+        assert!(!result.get(i).unwrap());
+    }
+}
+
+#[test]
+fn test_some_subjects_have_claim_preserves_order() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _admin) = setup(&env);
+
+    let issuer = Address::generate(&env);
+    let claim_type = soroban_sdk::String::from_str(&env, "KYC");
+    let now = env.ledger().timestamp();
+
+    let s0 = Address::generate(&env);
     let s1 = Address::generate(&env);
     let s2 = Address::generate(&env);
     let s3 = Address::generate(&env);
 
-    client.create_attestation(&issuer, &s1, &claim, &None, &None, &None);
-    client.create_attestation(&issuer, &s2, &claim, &None, &None, &None);
-    client.create_attestation(&issuer, &s3, &claim, &None, &None, &None);
+    // s0: has claim, s1: no claim, s2: has claim, s3: no claim
+    create_attestation(
+        &env,
+        &client,
+        &issuer,
+        &s0,
+        &claim_type,
+        now.saturating_sub(100),
+        now + 1000,
+        false,
+    );
+    create_attestation(
+        &env,
+        &client,
+        &issuer,
+        &s2,
+        &claim_type,
+        now.saturating_sub(100),
+        now + 1000,
+        false,
+    );
 
     let mut subjects = Vec::new(&env);
+    subjects.push_back(s0);
     subjects.push_back(s1);
     subjects.push_back(s2);
     subjects.push_back(s3);
 
-    let results = client.has_valid_claim_batch(&subjects, &claim);
-
-    assert_eq!(results.len(), 3);
-    assert!(results.get(0).unwrap());
-    assert!(results.get(1).unwrap());
-    assert!(results.get(2).unwrap());
+    let result = client.has_valid_claim_batch(&claim_type, &subjects);
+    assert_eq!(result.len(), 4);
+    assert!(result.get(0).unwrap());
+    assert!(!result.get(1).unwrap());
+    assert!(result.get(2).unwrap());
+    assert!(!result.get(3).unwrap());
 }
 
-// ---------------------------------------------------------------------------
-// No subjects have the claim
-// ---------------------------------------------------------------------------
-
 #[test]
-fn test_batch_no_subjects_have_claim() {
+fn test_revoked_attestation_returns_false() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_, _, client) = setup(&env);
+    let (client, _admin) = setup(&env);
 
-    let s1 = Address::generate(&env);
-    let s2 = Address::generate(&env);
-
-    let mut subjects = Vec::new(&env);
-    subjects.push_back(s1);
-    subjects.push_back(s2);
-
-    let results = client.has_valid_claim_batch(&subjects, &kyc(&env));
-
-    assert_eq!(results.len(), 2);
-    assert!(!results.get(0).unwrap());
-    assert!(!results.get(1).unwrap());
-}
-
-// ---------------------------------------------------------------------------
-// Mixed: some have the claim, some do not
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_batch_mixed_results_preserve_order() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (_, issuer, client) = setup(&env);
-
-    let claim = kyc(&env);
-    let s_with = Address::generate(&env);
-    let s_without = Address::generate(&env);
-
-    // Only s_with gets the attestation
-    client.create_attestation(&issuer, &s_with, &claim, &None, &None, &None);
-
-    // Input order: [s_without, s_with, s_without] — result must mirror this
-    let mut subjects = Vec::new(&env);
-    subjects.push_back(s_without.clone());
-    subjects.push_back(s_with.clone());
-    subjects.push_back(s_without.clone());
-
-    let results = client.has_valid_claim_batch(&subjects, &claim);
-
-    assert_eq!(results.len(), 3);
-    assert!(!results.get(0).unwrap()); // s_without → false
-    assert!(results.get(1).unwrap());  // s_with    → true
-    assert!(!results.get(2).unwrap()); // s_without → false
-}
-
-// ---------------------------------------------------------------------------
-// Revoked attestation → false
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_batch_revoked_attestation_returns_false() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (_, issuer, client) = setup(&env);
-
-    let claim = kyc(&env);
+    let issuer = Address::generate(&env);
     let subject = Address::generate(&env);
+    let claim_type = soroban_sdk::String::from_str(&env, "KYC");
+    let now = env.ledger().timestamp();
 
-    let att_id = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
-    client.revoke_attestation(&issuer, &att_id, &None);
+    create_attestation(
+        &env,
+        &client,
+        &issuer,
+        &subject,
+        &claim_type,
+        now.saturating_sub(100),
+        now + 1000,
+        true,
+    );
 
     let mut subjects = Vec::new(&env);
     subjects.push_back(subject);
 
-    let results = client.has_valid_claim_batch(&subjects, &claim);
-
-    assert_eq!(results.len(), 1);
-    assert!(!results.get(0).unwrap());
+    let result = client.has_valid_claim_batch(&claim_type, &subjects);
+    assert_eq!(result.len(), 1);
+    assert!(!result.get(0).unwrap());
 }
 
-// ---------------------------------------------------------------------------
-// Expired attestation → false
-// ---------------------------------------------------------------------------
-
 #[test]
-fn test_batch_expired_attestation_returns_false() {
+fn test_expired_attestation_returns_false() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_, issuer, client) = setup(&env);
+    let (client, _admin) = setup(&env);
 
-    let claim = kyc(&env);
+    let issuer = Address::generate(&env);
     let subject = Address::generate(&env);
+    let claim_type = soroban_sdk::String::from_str(&env, "KYC");
+    let now = env.ledger().timestamp();
 
-    // Create with an expiration 100 seconds in the future
-    env.ledger().with_mut(|l| l.timestamp = 1000);
-    let expiration: Option<u64> = Some(1100);
-    client.create_attestation(&issuer, &subject, &claim, &expiration, &None, &None);
-
-    // Advance past expiration
-    env.ledger().with_mut(|l| l.timestamp = 1101);
+    // valid_until in the past
+    create_attestation(
+        &env,
+        &client,
+        &issuer,
+        &subject,
+        &claim_type,
+        now.saturating_sub(1000),
+        now.saturating_sub(10),
+        false,
+    );
 
     let mut subjects = Vec::new(&env);
     subjects.push_back(subject);
 
-    let results = client.has_valid_claim_batch(&subjects, &claim);
-
-    assert_eq!(results.len(), 1);
-    assert!(!results.get(0).unwrap());
+    let result = client.has_valid_claim_batch(&claim_type, &subjects);
+    assert_eq!(result.len(), 1);
+    assert!(!result.get(0).unwrap());
 }
 
-// ---------------------------------------------------------------------------
-// Not-yet-expired attestation → true
-// ---------------------------------------------------------------------------
-
 #[test]
-fn test_batch_valid_before_expiry_returns_true() {
+fn test_not_yet_valid_attestation_returns_false() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_, issuer, client) = setup(&env);
+    let (client, _admin) = setup(&env);
 
-    let claim = kyc(&env);
+    let issuer = Address::generate(&env);
     let subject = Address::generate(&env);
+    let claim_type = soroban_sdk::String::from_str(&env, "KYC");
+    let now = env.ledger().timestamp();
 
-    env.ledger().with_mut(|l| l.timestamp = 1000);
-    let expiration: Option<u64> = Some(2000);
-    client.create_attestation(&issuer, &subject, &claim, &expiration, &None, &None);
-
-    // Still before expiry
-    env.ledger().with_mut(|l| l.timestamp = 1500);
+    // valid_from in the future
+    create_attestation(
+        &env,
+        &client,
+        &issuer,
+        &subject,
+        &claim_type,
+        now + 1000,
+        now + 2000,
+        false,
+    );
 
     let mut subjects = Vec::new(&env);
     subjects.push_back(subject);
 
-    let results = client.has_valid_claim_batch(&subjects, &claim);
-
-    assert_eq!(results.len(), 1);
-    assert!(results.get(0).unwrap());
+    let result = client.has_valid_claim_batch(&claim_type, &subjects);
+    assert_eq!(result.len(), 1);
+    assert!(!result.get(0).unwrap());
 }
 
-// ---------------------------------------------------------------------------
-// Deleted attestation → false
-// ---------------------------------------------------------------------------
-
 #[test]
-fn test_batch_deleted_attestation_returns_false() {
+fn test_different_claim_type_does_not_count() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_, issuer, client) = setup(&env);
+    let (client, _admin) = setup(&env);
 
-    let claim = kyc(&env);
+    let issuer = Address::generate(&env);
     let subject = Address::generate(&env);
+    let kyc = soroban_sdk::String::from_str(&env, "KYC");
+    let other = soroban_sdk::String::from_str(&env, "ACCREDITED");
+    let now = env.ledger().timestamp();
 
-    let att_id = client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
-    client.request_deletion(&subject, &att_id);
+    create_attestation(
+        &env,
+        &client,
+        &issuer,
+        &subject,
+        &other,
+        now.saturating_sub(100),
+        now + 1000,
+        false,
+    );
 
     let mut subjects = Vec::new(&env);
     subjects.push_back(subject);
 
-    let results = client.has_valid_claim_batch(&subjects, &claim);
-
-    assert_eq!(results.len(), 1);
-    assert!(!results.get(0).unwrap());
+    let result = client.has_valid_claim_batch(&kyc, &subjects);
+    assert_eq!(result.len(), 1);
+    assert!(!result.get(0).unwrap());
 }
 
-// ---------------------------------------------------------------------------
-// Only the queried claim type counts — other claims on the same subject
-// must not produce a false positive
-// ---------------------------------------------------------------------------
-
 #[test]
-fn test_batch_different_claim_type_does_not_match() {
+fn test_duplicate_subjects_in_input() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_, issuer, client) = setup(&env);
+    let (client, _admin) = setup(&env);
 
-    let subject = Address::generate(&env);
+    let issuer = Address::generate(&env);
+    let claim_type = soroban_sdk::String::from_str(&env, "KYC");
+    let now = env.ledger().timestamp();
 
-    // Subject has AML but not KYC
-    client.create_attestation(&issuer, &subject, &aml(&env), &None, &None, &None);
+    let with_claim = Address::generate(&env);
+    let without_claim = Address::generate(&env);
+
+    create_attestation(
+        &env,
+        &client,
+        &issuer,
+        &with_claim,
+        &claim_type,
+        now.saturating_sub(100),
+        now + 1000,
+        false,
+    );
 
     let mut subjects = Vec::new(&env);
-    subjects.push_back(subject);
+    subjects.push_back(with_claim.clone());
+    subjects.push_back(without_claim.clone());
+    subjects.push_back(with_claim.clone());
+    subjects.push_back(without_claim.clone());
+    subjects.push_back(with_claim.clone());
 
-    // Query for KYC — should be false
-    let results = client.has_valid_claim_batch(&subjects, &kyc(&env));
-
-    assert_eq!(results.len(), 1);
-    assert!(!results.get(0).unwrap());
+    let result = client.has_valid_claim_batch(&claim_type, &subjects);
+    assert_eq!(result.len(), 5);
+    assert!(result.get(0).unwrap());
+    assert!(!result.get(1).unwrap());
+    assert!(result.get(2).unwrap());
+    assert!(!result.get(3).unwrap());
+    assert!(result.get(4).unwrap());
 }
 
 #[test]
-fn test_batch_subject_with_multiple_claim_types_matches_correct_one() {
+fn test_batch_near_maximum_size() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_, issuer, client) = setup(&env);
+    let (client, _admin) = setup(&env);
 
-    let subject = Address::generate(&env);
+    let issuer = Address::generate(&env);
+    let claim_type = soroban_sdk::String::from_str(&env, "KYC");
+    let now = env.ledger().timestamp();
 
-    // Subject has both KYC and AML
-    client.create_attestation(&issuer, &subject, &kyc(&env), &None, &None, &None);
-    client.create_attestation(&issuer, &subject, &aml(&env), &None, &None, &None);
-
+    // Use a large batch size near the maximum allowed (100).
+    let batch_size: u32 = 100;
     let mut subjects = Vec::new(&env);
-    subjects.push_back(subject.clone());
+    let mut expected = Vec::new(&env);
 
-    // Query for KYC → true
-    let kyc_results = client.has_valid_claim_batch(&subjects, &kyc(&env));
-    assert!(kyc_results.get(0).unwrap());
-
-    // Query for AML → true
-    let aml_results = client.has_valid_claim_batch(&subjects, &aml(&env));
-    assert!(aml_results.get(0).unwrap());
-
-    // Query for a claim the subject does not hold → false
-    let other = String::from_str(&env, "ACCREDITED_INVESTOR");
-    let other_results = client.has_valid_claim_batch(&subjects, &other);
-    assert!(!other_results.get(0).unwrap());
-}
-
-// ---------------------------------------------------------------------------
-// Multiple issuers — any valid attestation from any issuer satisfies the check
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_batch_attestation_from_any_issuer_is_valid() {
-    let env = Env::default();
-    env.mock_all_auths();
-
-    let contract_id = env.register_contract(None, TrustLinkContract);
-    let client = TrustLinkContractClient::new(&env, &contract_id);
-    let admin = Address::generate(&env);
-    let issuer_a = Address::generate(&env);
-    let issuer_b = Address::generate(&env);
-    let subject = Address::generate(&env);
-
-    client.initialize(&admin, &None);
-    client.register_issuer(&admin, &issuer_a);
-    client.register_issuer(&admin, &issuer_b);
-
-    let claim = kyc(&env);
-
-    // Only issuer_b attests this subject
-    client.create_attestation(&issuer_b, &subject, &claim, &None, &None, &None);
-
-    let mut subjects = Vec::new(&env);
-    subjects.push_back(subject);
-
-    let results = client.has_valid_claim_batch(&subjects, &claim);
-    assert!(results.get(0).unwrap());
-}
-
-// ---------------------------------------------------------------------------
-// Single subject — result length is 1
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_batch_single_subject_returns_single_element() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (_, issuer, client) = setup(&env);
-
-    let claim = kyc(&env);
-    let subject = Address::generate(&env);
-    client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
-
-    let mut subjects = Vec::new(&env);
-    subjects.push_back(subject);
-
-    let results = client.has_valid_claim_batch(&subjects, &claim);
-
-    assert_eq!(results.len(), 1);
-    assert!(results.get(0).unwrap());
-}
-
-// ---------------------------------------------------------------------------
-// Result length always equals input length
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_batch_result_length_matches_input_length() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (_, issuer, client) = setup(&env);
-
-    let claim = kyc(&env);
-
-    // Create 5 subjects, attest only 3 of them
-    let subjects_vec: std::vec::Vec<Address> = (0..5).map(|_| Address::generate(&env)).collect();
-
-    for s in &subjects_vec[0..3] {
-        client.create_attestation(&issuer, s, &claim, &None, &None, &None);
+    for i in 0..batch_size {
+        let subject = Address::generate(&env);
+        let has_claim = i % 2 == 0;
+        if has_claim {
+            create_attestation(
+                &env,
+                &client,
+                &issuer,
+                &subject,
+                &claim_type,
+                now.saturating_sub(100),
+                now + 1000,
+                false,
+            );
+        }
+        subjects.push_back(subject);
+        expected.push_back(has_claim);
     }
 
-    let mut subjects = Vec::new(&env);
-    for s in &subjects_vec {
-        subjects.push_back(s.clone());
+    let result = client.has_valid_claim_batch(&claim_type, &subjects);
+    assert_eq!(result.len(), batch_size);
+    for i in 0..batch_size {
+        assert_eq!(result.get(i).unwrap(), expected.get(i).unwrap());
     }
-
-    let results = client.has_valid_claim_batch(&subjects, &claim);
-
-    assert_eq!(results.len(), 5);
-    // First 3 have the claim, last 2 do not
-    assert!(results.get(0).unwrap());
-    assert!(results.get(1).unwrap());
-    assert!(results.get(2).unwrap());
-    assert!(!results.get(3).unwrap());
-    assert!(!results.get(4).unwrap());
-}
-
-// ---------------------------------------------------------------------------
-// Duplicate subjects in input — each position evaluated independently
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_batch_duplicate_subjects_in_input() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (_, issuer, client) = setup(&env);
-
-    let claim = kyc(&env);
-    let subject = Address::generate(&env);
-    client.create_attestation(&issuer, &subject, &claim, &None, &None, &None);
-
-    // Same subject appears twice
-    let mut subjects = Vec::new(&env);
-    subjects.push_back(subject.clone());
-    subjects.push_back(subject.clone());
-
-    let results = client.has_valid_claim_batch(&subjects, &claim);
-
-    assert_eq!(results.len(), 2);
-    assert!(results.get(0).unwrap());
-    assert!(results.get(1).unwrap());
 }

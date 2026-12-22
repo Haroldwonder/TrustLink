@@ -21,6 +21,7 @@ import type {
   ContractMetadata,
   Delegation,
   Endorsement,
+  ExpirationHook,
   FeeConfig,
   GlobalStats,
   HealthStatus,
@@ -210,6 +211,10 @@ export class TrustLinkClient {
     return nativeToScVal(values, { type: "array" });
   }
 
+  private addrVec(addresses: string[]): xdr.ScVal {
+    return xdr.ScVal.scvVec(addresses.map((a) => this.addr(a)));
+  }
+
   // ── Admin / Initialization ─────────────────────────────────────────────────
 
   /**
@@ -260,6 +265,36 @@ export class TrustLinkClient {
    */
   async healthCheck(): Promise<HealthStatus> {
     return this.simulate("health_check");
+  }
+
+  /**
+   * Returns the chunk size for batch operations (admin dashboard).
+   * @returns Chunk size as a number.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getChunkSize(): Promise<number> {
+    return this.simulate<number>("get_chunk_size");
+  }
+
+  /**
+   * Returns the maximum attestations per subject, or null if unlimited (admin dashboard).
+   * @returns Max attestations per subject, or null if unlimited.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getMaxAttestationsPerSubject(): Promise<number | null> {
+    return this.simulate<number | null>("get_max_attestations_per_subject");
+  }
+
+  /**
+   * Returns whether metadata hash only mode is enabled (admin dashboard).
+   * @returns True if metadata hash only mode is enabled.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getMetadataHashOnly(): Promise<boolean> {
+    return this.simulate<boolean>("get_metadata_hash_only");
   }
 
   /**
@@ -403,6 +438,32 @@ export class TrustLinkClient {
   }
 
   /**
+   * Removes a bridge from the registry, revoking its ability to mint
+   * `Bridged` attestations. Emits a `brg_rem` event on-chain.
+   * @param admin - Stellar address of the admin performing the removal.
+   * @param bridge - Stellar address of the bridge to remove.
+   * @returns Simulation result for the transaction.
+   * @throws {InvalidAddressError} If any address format is invalid.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {UnauthorizedError} If the caller is not the admin.
+   * @throws {PausedError} If the contract is paused.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async removeBridge(
+    admin: string,
+    bridge: string
+  ): Promise<SorobanRpc.Api.SimulateTransactionResponse> {
+    validateAddress(admin);
+    validateAddress(bridge);
+    return this.simulateForSigning(
+      admin,
+      "remove_bridge",
+      this.addr(admin),
+      this.addr(bridge)
+    );
+  }
+
+  /**
    * Returns the pending admin transfer if one exists.
    * @returns Pending transfer details or null.
    * @throws {NotInitializedError} If the contract has not been initialized.
@@ -444,6 +505,8 @@ export class TrustLinkClient {
 
   /**
    * Returns whether the given claim type is registered in the contract registry.
+   * Implemented on top of `get_claim_type_description`, which returns `Some`
+   * for registered claim types and `None` otherwise.
    * @param claimType - The claim type to check.
    * @returns True if registered, false otherwise.
    * @throws {InvalidClaimTypeError} If the claim type format is invalid.
@@ -452,18 +515,24 @@ export class TrustLinkClient {
    */
   async getRegisteredClaimType(claimType: string): Promise<boolean> {
     validateClaimType(claimType);
-    return this.simulate("get_registered_claim_type", this.str(claimType));
+    const description = await this.simulate<string | null>(
+      "get_claim_type_description",
+      this.str(claimType)
+    );
+    return description != null;
   }
 
   /**
    * Returns whether the contract requires claim types to be pre-registered.
    * When true, free-text claim types are rejected on attestation creation.
+   * Backed by the contract's `get_registered_claim_type(env)` entry point,
+   * which takes no arguments and returns the registry enforcement flag.
    * @returns True if registration required, false otherwise.
    * @throws {NotInitializedError} If the contract has not been initialized.
    * @throws {TrustLinkError} For other contract errors.
    */
   async getRequireRegisteredClaimType(): Promise<boolean> {
-    return this.simulate("get_require_registered_claim_type");
+    return this.simulate("get_registered_claim_type");
   }
 
   // ── Rate Limiting ──────────────────────────────────────────────────────────
@@ -741,6 +810,34 @@ export class TrustLinkClient {
   }
 
   /**
+   * Checks if multiple subjects each have a valid claim of a specific type,
+   * in a single contract call.
+   * @param subjects - Array of subject Stellar addresses to check. Must be non-empty.
+   * @param claimType - The claim type to check.
+   * @returns Array of booleans, in the same order as `subjects`.
+   * @throws {InvalidAddressError} If any subject address format is invalid.
+   * @throws {InvalidClaimTypeError} If the claim type format is invalid.
+   * @throws {TrustLinkValidationError} If `subjects` is not a non-empty array.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async hasValidClaimBatch(
+    subjects: string[],
+    claimType: string
+  ): Promise<boolean[]> {
+    if (!Array.isArray(subjects) || subjects.length === 0) {
+      throw new Error("subjects must be a non-empty array of addresses");
+    }
+    subjects.forEach((s) => validateAddress(s));
+    validateClaimType(claimType);
+    return this.simulate(
+      "has_valid_claim_batch",
+      this.addrVec(subjects),
+      this.str(claimType)
+    );
+  }
+
+  /**
    * Checks if a subject has a valid claim from a specific issuer.
    * @param subject - Stellar address of the subject.
    * @param claimType - The claim type to check.
@@ -807,85 +904,48 @@ export class TrustLinkClient {
     );
   }
 
-  /**
-   * Checks if a subject has a valid claim from issuers of at least a specified tier.
-   * @param subject - Stellar address of the subject.
-   * @param claimType - The claim type to check.
-   * @param minTier - Minimum issuer tier required.
-   * @returns True if the subject has a valid claim from the required tier, false otherwise.
-   * @throws {InvalidAddressError} If the address format is invalid.
-   * @throws {InvalidClaimTypeError} If the claim type format is invalid.
-   * @throws {NotInitializedError} If the contract has not been initialized.
-   * @throws {TrustLinkError} For other contract errors.
-   */
-  async hasValidClaimFromTier(
-    subject: string,
-    claimType: string,
-    minTier: IssuerTier
-  ): Promise<boolean> {
-    validateAddress(subject);
-    validateClaimType(claimType);
-    // IssuerTier is a Soroban #[contracttype] enum — encode as ScVec([ScSymbol(variant)])
-    return this.simulate(
-      "has_valid_claim_from_tier",
-      this.addr(subject),
-      this.str(claimType),
-      xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(minTier)])
-    );
-  }
-
-  /**
-   * Returns the total count of attestations for a claim type.
-   * @param claimType - The claim type to count.
-   * @returns Total count as a bigint.
-   * @throws {InvalidClaimTypeError} If the claim type format is invalid.
-   * @throws {NotInitializedError} If the contract has not been initialized.
-   * @throws {TrustLinkError} For other contract errors.
-   */
-  async getClaimTypeCount(claimType: string): Promise<bigint> {
-    validateClaimType(claimType);
-    return this.simulate("get_claim_type_count", this.str(claimType));
-  }
-
   // ── Count Queries ──────────────────────────────────────────────────────────
 
   /**
    * Returns the total number of attestations for a subject.
    * @param subject - Stellar address of the subject.
-   * @returns Total count as a bigint.
+   * @returns Total count as a number (contract returns u32).
    * @throws {InvalidAddressError} If the address format is invalid.
    * @throws {NotInitializedError} If the contract has not been initialized.
    * @throws {TrustLinkError} For other contract errors.
    */
-  async getSubjectAttestationCount(subject: string): Promise<bigint> {
+  async getSubjectAttestationCount(subject: string): Promise<number> {
     validateAddress(subject);
-    return this.simulate("get_subject_attestation_count", this.addr(subject));
+    // Contract returns u32, which scValToNative decodes to a JavaScript number
+    return this.simulate<number>("get_subject_attestation_count", this.addr(subject));
   }
 
   /**
    * Returns the total number of attestations for an issuer.
    * @param issuer - Stellar address of the issuer.
-   * @returns Total count as a bigint.
+   * @returns Total count as a number (contract returns u32).
    * @throws {InvalidAddressError} If the address format is invalid.
    * @throws {NotInitializedError} If the contract has not been initialized.
    * @throws {TrustLinkError} For other contract errors.
    */
-  async getIssuerAttestationCount(issuer: string): Promise<bigint> {
+  async getIssuerAttestationCount(issuer: string): Promise<number> {
     validateAddress(issuer);
-    return this.simulate("get_issuer_attestation_count", this.addr(issuer));
+    // Contract returns u32, which scValToNative decodes to a JavaScript number
+    return this.simulate<number>("get_issuer_attestation_count", this.addr(issuer));
   }
 
   /**
    * Returns the total number of valid claims for a subject.
    * @param subject - Stellar address of the subject.
-   * @returns Total count as a bigint.
+   * @returns Total count as a number (contract returns u32).
    * @throws {InvalidAddressError} If the address format is invalid.
    * @throws {NotInitializedError} If the contract has not been initialized.
    * @throws {TrustLinkError} For other contract errors.
    */
-  async getValidClaimCount(subject: string): Promise<bigint> {
+  async getValidClaimCount(subject: string): Promise<number> {
     validateAddress(subject);
-    return this.simulate("get_valid_claim_count", this.addr(subject));
+    // Contract returns u32, which scValToNative decodes to a JavaScript number
+    return this.simulate<number>("get_valid_claim_count", this.addr(subject));
   }
 
   // ── Expiring Attestations (Issue #604) ───────────────────────────────────────
@@ -950,6 +1010,25 @@ export class TrustLinkClient {
       this.u32(start),
       this.u32(limit)
     );
+  }
+
+  // ── Expiration Hooks ───────────────────────────────────────────────────────
+
+  /**
+   * Returns the expiration hook registered for a subject, or null if none is set.
+   *
+   * dApps can call this to show users whether a callback contract will be
+   * notified before their attestation expires, and how many days in advance.
+   *
+   * @param subject - Stellar address of the subject whose hook to look up.
+   * @returns The registered {@link ExpirationHook}, or `null` if no hook exists.
+   * @throws {InvalidAddressError} If the address format is invalid.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getExpirationHook(subject: string): Promise<ExpirationHook | null> {
+    validateAddress(subject);
+    return this.simulate("get_expiration_hook", this.addr(subject));
   }
 
   // ── Multi-Sig Proposals ────────────────────────────────────────────────────
@@ -1143,21 +1222,49 @@ export class TrustLinkClient {
     return this.getAttestationRequest(requestId);
   }
 
-  // ── Endorsements ──────────────────────────────────────────────────────────
-
   /**
-   * Returns endorsements for an attestation.
-   * @param attestationId - The attestation ID.
-   * @returns Array of endorsement objects.
-   * @throws {TrustLinkValidationError} If the attestation ID is invalid.
+   * Returns pending attestation requests for an issuer (paginated).
+   * @param issuer - Stellar address of the issuer.
+   * @param start - Zero-based page offset.
+   * @param limit - Maximum number of requests to return.
+   * @returns Array of pending attestation requests.
+   * @throws {InvalidAddressError} If the issuer address is invalid.
    * @throws {NotInitializedError} If the contract has not been initialized.
-   * @throws {NotFoundError} If the attestation is not found.
    * @throws {TrustLinkError} For other contract errors.
    */
-  async getEndorsements(attestationId: string): Promise<Endorsement[]> {
-    validateAttestationId(attestationId);
-    return this.simulate("get_endorsements", this.str(attestationId));
+  async getPendingRequests(issuer: string, start: number, limit: number): Promise<AttestationRequest[]> {
+    validateAddress(issuer);
+    this.validatePagination(start, limit);
+    return this.simulate<AttestationRequest[]>(
+      "get_pending_requests",
+      this.addr(issuer),
+      this.u32(start),
+      this.u32(limit)
+    );
   }
+
+  /**
+   * Returns attestation requests by a subject (paginated, newest first).
+   * @param subject - Stellar address of the subject.
+   * @param start - Zero-based page offset.
+   * @param limit - Maximum number of requests to return.
+   * @returns Array of attestation requests for the subject.
+   * @throws {InvalidAddressError} If the subject address is invalid.
+   * @throws {NotInitializedError} If the contract has not been initialized.
+   * @throws {TrustLinkError} For other contract errors.
+   */
+  async getRequestsBySubject(subject: string, start: number, limit: number): Promise<AttestationRequest[]> {
+    validateAddress(subject);
+    this.validatePagination(start, limit);
+    return this.simulate<AttestationRequest[]>(
+      "get_requests_by_subject",
+      this.addr(subject),
+      this.u32(start),
+      this.u32(limit)
+    );
+  }
+
+  // ── Endorsements ──────────────────────────────────────────────────────────
 
   /**
    * Returns the number of endorsements for an attestation.
@@ -1359,10 +1466,11 @@ export class TrustLinkClient {
 
     const attestationData = await Promise.all(
       attestations.map(async (att) => {
-        const [auditLog, endorsements] = await Promise.all([
-          this.getAuditLog(att.id),
-          this.getEndorsements(att.id),
-        ]);
+        const auditLog = await this.getAuditLog(att.id);
+        // Note: getEndorsements() is not available in the contract.
+        // Only get_endorsement_count and list_endorsements_by_endorser are exported.
+        // To get endorsements, use listEndorsementsByEndorser() with each known endorser.
+        const endorsements: Endorsement[] = [];
         return { attestation: att, auditLog, endorsements };
       })
     );

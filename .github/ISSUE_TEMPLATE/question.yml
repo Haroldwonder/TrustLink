@@ -1,37 +1,29 @@
-name: "❓ Question / Support"
-description: Ask a question or get help using TrustLink
+name: "❓ Question"
+description: Ask about using TrustLink packages or integrations
 title: "[Question]: "
-labels: ["question"]
 body:
   - type: markdown
     attributes:
       value: |
-        Use this form for usage questions or support requests. For bugs, please use the Bug Report template instead.
+        Ask a usage question here. If the repository Discussions tab is enabled,
+        please use its Q&A category for general discussion.
   - type: textarea
-    id: question
+    id: objective
     attributes:
-      label: What's your question?
-      description: Be as specific as possible.
+      label: What are you trying to do?
+    validations:
+      required: true
+  - type: input
+    id: package
+    attributes:
+      label: Package and version
+      description: Include the package, version, and network where relevant.
     validations:
       required: true
   - type: textarea
-    id: context
+    id: attempted
     attributes:
-      label: Context
-      description: What are you trying to accomplish? Include relevant code, config, or contract addresses.
+      label: What have you tried?
+      description: Include the expected result, actual result, and relevant errors. Remove secrets.
     validations:
-      required: false
-  - type: input
-    id: area
-    attributes:
-      label: Area
-      description: Which part of TrustLink does this relate to? (e.g. contract, TypeScript SDK, Python SDK, indexer, examples, docs)
-    validations:
-      required: false
-  - type: textarea
-    id: attempts
-    attributes:
-      label: What have you already tried?
-      description: Docs read, approaches attempted, etc.
-    validations:
-      required: false
+      required: true

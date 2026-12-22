@@ -1,70 +1,152 @@
-/**
- * #779 – GraphQL query depth and complexity limiting
- *
- * Tests exercise the validation rules directly against the real schema.
- */
-import { makeExecutableSchema } from "@graphql-tools/schema";
-import { buildResolvers } from "./graphql";
-import { readFileSync } from "fs";
-import { join } from "path";
-import depthLimit from "graphql-depth-limit";
-import { createComplexityLimitRule } from "graphql-query-complexity";
-import { parse, validate } from "graphql";
+import { ApolloServer } from '@apollo/server';
+import { makeExecutableSchema } from '@graphql-tools/schema';
+import { describe, expect, it, vi } from 'vitest';
+import { createGraphqlHttpHandler } from './graphql-server';
+import type { GraphqlContext } from './graphql-server';
 
-const db = {} as never;
+const typeDefs = /* GraphQL */ `
+  type Query {
+    hello: String
+    node: Node
+  }
 
-const typeDefs = readFileSync(join(__dirname, "schema.graphql"), "utf-8");
-const schema = makeExecutableSchema({ typeDefs, resolvers: buildResolvers(db) });
+  type Node {
+    id: ID!
+    child: Node
+    name: String
+  }
+`;
 
-function check(query: string, maxDepth: number, maxComplexity: number) {
-  const rules = [
-    depthLimit(maxDepth),
-    createComplexityLimitRule(maxComplexity),
-  ];
-  return validate(schema, parse(query), rules);
+const resolvers = {
+  Query: {
+    hello: () => 'world',
+    node: () => ({ id: '1', name: 'root', child: { id: '2', name: 'child', child: null } }),
+  },
+  Node: {
+    child: (parent: { child?: unknown }) => parent.child ?? null,
+  },
+};
+
+const schema = makeExecutableSchema({ typeDefs, resolvers });
+
+const buildContext = async (): Promise<GraphqlContext> => ({}) as GraphqlContext;
+
+function createMockReq(body: unknown) {
+  return {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body,
+    on: vi.fn(),
+  } as unknown as Parameters<ReturnType<typeof createGraphqlHttpHandler>>[0];
 }
 
-describe("#779 depth/complexity limiting", () => {
-  it("accepts a shallow query within depth limit", () => {
-    // depth = 2: query → healthCheck → status
-    const errors = check(`{ healthCheck { status } }`, 7, 1000);
-    expect(errors).toHaveLength(0);
-  });
-
-  it("rejects a query that exceeds the depth limit", () => {
-    // depth = 4: query → attestations → edges → node → id  (within 7)
-    // Setting maxDepth=3 to trigger rejection at depth 4
-    const query = `{
-      attestations {
-        edges {
-          node {
-            id
-          }
-        }
+function createMockRes() {
+  const res = {
+    statusCode: 200,
+    headers: {} as Record<string, string>,
+    body: undefined as unknown,
+    setHeader: vi.fn((name: string, value: string) => {
+      res.headers[name.toLowerCase()] = value;
+    }),
+    getHeader: vi.fn((name: string) => res.headers[name.toLowerCase()]),
+    end: vi.fn((chunk?: unknown) => {
+      if (chunk !== undefined) {
+        res.body = typeof chunk === 'string' ? JSON.parse(chunk) : chunk;
       }
-    }`;
-    const errors = check(query, 3, 1000);
-    expect(errors.length).toBeGreaterThan(0);
-    expect(errors[0].message).toMatch(/exceeds maximum/i);
+    }),
+    write: vi.fn(),
+    status: vi.fn((code: number) => {
+      res.statusCode = code;
+      return res;
+    }),
+    json: vi.fn((payload: unknown) => {
+      res.body = payload;
+      return res;
+    }),
+  };
+  return res as unknown as Parameters<ReturnType<typeof createGraphqlHttpHandler>>[1] & {
+    statusCode: number;
+    body: unknown;
+  };
+}
+
+async function executeQuery(
+  query: string,
+  options: { maxDepth?: number; maxComplexity?: number } = {},
+) {
+  const apollo = new ApolloServer<GraphqlContext>({
+    schema,
+    introspection: true,
+  });
+  await apollo.start();
+
+  const handler = createGraphqlHttpHandler({
+    apollo,
+    schema,
+    maxDepth: options.maxDepth,
+    maxComplexity: options.maxComplexity,
+    buildContext,
   });
 
-  it("accepts the same query when depth limit is high enough", () => {
-    const query = `{
-      attestations {
-        edges {
-          node {
-            id
-          }
-        }
-      }
-    }`;
-    const errors = check(query, 7, 1000);
-    expect(errors).toHaveLength(0);
+  const req = createMockReq({ query });
+  const res = createMockRes();
+
+  await handler(req, res);
+
+  await apollo.stop();
+
+  return res;
+}
+
+function getErrors(res: { body: unknown }): Array<{ message: string }> {
+  const body = res.body as { errors?: Array<{ message: string }> } | undefined;
+  return body?.errors ?? [];
+}
+
+describe('GraphQL depth and complexity limiting', () => {
+  it('allows a shallow query', async () => {
+    const res = await executeQuery('{ hello }', { maxDepth: 5, maxComplexity: 100 });
+
+    expect(getErrors(res)).toHaveLength(0);
+    expect(res.body).toMatchObject({ data: { hello: 'world' } });
   });
 
-  it("rejects a query that exceeds the complexity limit", () => {
-    // Setting maxComplexity=1 forces almost any non-trivial query to fail
-    const errors = check(`{ issuers { items { address } } }`, 7, 1);
+  it('rejects a query deeper than maxDepth', async () => {
+    const deepQuery = '{ node { child { child { child { id } } } } }';
+
+    const res = await executeQuery(deepQuery, { maxDepth: 2, maxComplexity: 100 });
+
+    const errors = getErrors(res);
     expect(errors.length).toBeGreaterThan(0);
+    expect(errors.map((e) => e.message).join(' ')).toMatch(/depth/i);
+  });
+
+  it('allows the same deep query when maxDepth is raised', async () => {
+    const deepQuery = '{ node { child { child { child { id } } } } }';
+
+    const res = await executeQuery(deepQuery, { maxDepth: 10, maxComplexity: 100 });
+
+    expect(getErrors(res)).toHaveLength(0);
+    expect(res.body).toMatchObject({
+      data: {
+        node: {
+          child: {
+            child: {
+              child: { id: '2' },
+            },
+          },
+        },
+      },
+    });
+  });
+
+  it('rejects a query over the complexity limit with a clear error', async () => {
+    const complexQuery = '{ node { id name child { id name child { id name } } } }';
+
+    const res = await executeQuery(complexQuery, { maxDepth: 10, maxComplexity: 1 });
+
+    const errors = getErrors(res);
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors.map((e) => e.message).join(' ')).toMatch(/complexity/i);
   });
 });

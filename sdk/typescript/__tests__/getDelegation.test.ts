@@ -1,56 +1,16 @@
-import { scValToNative } from "@stellar/stellar-sdk";
+import { describe, expect, it, vi } from "vitest";
+import { Keypair, scValToNative } from "@stellar/stellar-sdk";
 import { TrustLinkClient } from "../src/client";
 
-describe("TrustLinkClient.getDelegation", () => {
-  // Valid StrKey values (stellar-sdk ≥14 rejects placeholder / checksum-invalid ids).
-  const CONTRACT_ID = "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526";
-  const DELEGATOR = "GDD4AYCIMALJPW2DPPM45Z2EEIS5X4PPH5ZPWQZY7EISHUZVDOFKZ2UH";
-  const DELEGATE = "GAG6NQTDDDCG7GZP5MWFOS4N44ZPJFDWGEFOWIV66DRPM5C6PMRHML4Z";
-  const CLAIM_TYPE = "KYC_PASSED";
-
-  let client: TrustLinkClient;
-  let simulateSpy: jest.SpyInstance;
-
-  beforeEach(() => {
-    client = new TrustLinkClient({ contractId: CONTRACT_ID, network: "testnet" });
-    simulateSpy = jest.spyOn(client as any, "simulate");
-  });
-
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
-  test("calls the contract with address and string arguments", async () => {
-    simulateSpy.mockResolvedValue(null);
-
-    await client.getDelegation(DELEGATOR, DELEGATE, CLAIM_TYPE);
-
-    expect(simulateSpy).toHaveBeenCalledWith(
-      "get_delegation",
-      expect.anything(),
-      expect.anything(),
-      expect.anything()
-    );
-    expect(simulateSpy.mock.calls[0][1].switch().name).toBe("scvAddress");
-    expect(simulateSpy.mock.calls[0][2].switch().name).toBe("scvAddress");
-    expect(scValToNative(simulateSpy.mock.calls[0][3])).toBe(CLAIM_TYPE);
-  });
-
-  test("returns null when no delegation exists", async () => {
-    simulateSpy.mockResolvedValue(null);
-
-    await expect(client.getDelegation(DELEGATOR, DELEGATE, CLAIM_TYPE)).resolves.toBeNull();
-  });
-
-  test("returns the decoded delegation struct", async () => {
-    const delegation = {
-      delegator: DELEGATOR,
-      delegate: DELEGATE,
-      claim_type: CLAIM_TYPE,
-      expiration: 123n,
-    };
-    simulateSpy.mockResolvedValue(delegation);
-
-    await expect(client.getDelegation(DELEGATOR, DELEGATE, CLAIM_TYPE)).resolves.toEqual(delegation);
+describe("getDelegation", () => {
+  it.each([null, { delegator: "delegator", delegate: "delegate", claim_types: ["KYC"], expires_at: 123n }])("returns the simulated decoded value", async (value) => {
+    const client = new TrustLinkClient({ contractId: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4", network: "testnet" });
+    const delegator = Keypair.random().publicKey();
+    const delegate = Keypair.random().publicKey();
+    const simulate = vi.spyOn(client as any, "simulate").mockResolvedValue(value);
+    await expect(client.getDelegation(delegator, delegate, "KYC")).resolves.toEqual(value);
+    const [method, ...args] = simulate.mock.calls[0];
+    expect(method).toBe("get_delegation");
+    expect(args.map((arg: any) => scValToNative(arg))).toEqual([delegator, delegate, "KYC"]);
   });
 });

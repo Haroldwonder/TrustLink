@@ -14,13 +14,17 @@ from stellar_sdk import (
 
 from .types import (
     Attestation,
+    AttestationRequest,
     AttestationStatus,
     AttestationTemplate,
     ClaimTypeInfo,
     ContractConfig,
     ContractMetadata,
     Delegation,
+    Endorsement,
+    FeeConfig,
     GlobalStats,
+    HealthStatus,
     IssuerStats,
     MultiSigProposal,
     TrustLinkError,
@@ -50,6 +54,12 @@ class TrustLinkClient:
             retry_attempts=5,
             retry_base_ms=500,
         )
+
+    The client can also be used as a context manager, which closes the
+    underlying HTTP session on exit::
+
+        with TrustLinkClient(contract_id, rpc_url) as client:
+            client.has_valid_claim(subject, "KYC_PASSED")
     """
 
     def __init__(
@@ -80,6 +90,25 @@ class TrustLinkClient:
         self._retry_attempts = retry_attempts
         self._retry_base_ms = retry_base_ms
         self._retry_max_ms = retry_max_ms
+
+    # ─── Lifecycle ─────────────────────────────────────────────────────────────
+
+    def close(self) -> None:
+        """Close the underlying HTTP session.
+
+        Safe to call multiple times; subsequent calls are no-ops.
+        """
+        session = getattr(self.server, "session", None)
+        if session is not None:
+            session.close()
+
+    def __enter__(self) -> "TrustLinkClient":
+        """Enter the context manager, returning this client."""
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        """Exit the context manager, closing the HTTP session."""
+        self.close()
 
     # ─── Read Operations ───────────────────────────────────────────────────────
 
@@ -124,6 +153,39 @@ class TrustLinkClient:
             retry_attempts,
             "has_valid_claim", self._addr(subject), self._str(claim_type)
         )
+
+    def has_valid_claim_batch(
+        self, subjects: List[str], claim_type: str,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[bool]:
+        """Check if each subject has a valid claim of the given type.
+
+        Args:
+            subjects: List of subject addresses
+            claim_type: Claim type identifier
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            List of booleans in the same order as ``subjects``
+        """
+        if not isinstance(subjects, list):
+            raise TrustLinkError("subjects must be a list")
+        for subject in subjects:
+            if not isinstance(subject, str) or not subject:
+                raise TrustLinkError("Each subject must be a non-empty string")
+            if not StrKey.is_valid_account_id(subject):
+                raise TrustLinkError(f"Invalid subject address: {subject}")
+        if not isinstance(claim_type, str) or not claim_type:
+            raise TrustLinkError("claim_type must be a non-empty string")
+        if not subjects:
+            return []
+        result = self._simulate_with_retry(
+            retry_attempts,
+            "has_valid_claim_batch",
+            self._vec_addr(subjects),
+            self._str(claim_type),
+        )
+        return self._decode_bool_vec(result)
 
     def has_valid_claim_from_issuer(
         self, subject: str, claim_type: str, issuer: str,
@@ -471,6 +533,48 @@ class TrustLinkClient:
             "get_multisig_proposal", self._str(proposal_id)
         )
 
+    def list_open_proposals(
+        self, subject: str, start: int = 0, limit: int = 50,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[MultiSigProposal]:
+        """List open multi-sig proposals for a subject.
+
+        Args:
+            subject: Subject address
+            start: Pagination offset
+            limit: Pagination limit
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            List of open MultiSigProposal records
+        """
+        if not isinstance(start, int) or start < 0:
+            raise TrustLinkError("start must be a non-negative integer")
+        if not isinstance(limit, int) or limit < 0:
+            raise TrustLinkError("limit must be a non-negative integer")
+        result = self._simulate_with_retry(
+            retry_attempts,
+            "list_open_proposals",
+            self._addr(subject),
+            self._u32(start),
+            self._u32(limit),
+        )
+        return self._decode_proposal_vec(result)
+
+    def get_multisig_ttl(
+        self, *, retry_attempts: Optional[int] = None,
+    ) -> int:
+        """Get the multi-sig proposal TTL (in ledgers).
+
+        Args:
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            TTL as an integer
+        """
+        result = self._simulate_with_retry(retry_attempts, "get_multisig_ttl")
+        return self._decode_u64(result)
+
     def is_whitelisted(
         self, issuer: str, subject: str,
         *, retry_attempts: Optional[int] = None,
@@ -488,6 +592,271 @@ class TrustLinkClient:
         return self._simulate_with_retry(
             retry_attempts,
             "is_whitelisted", self._addr(issuer), self._addr(subject)
+        )
+
+    # ─── Bundle Reads ──────────────────────────────────────────────────────────
+
+    def get_bundle(
+        self, bundle_id: str,
+        *, retry_attempts: Optional[int] = None,
+    ) -> Any:
+        """Get an attestation bundle by ID.
+
+        Args:
+            bundle_id: Bundle ID
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            Decoded bundle record
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "get_bundle", self._str(bundle_id)
+        )
+
+    def get_bundle_attestations(
+        self, bundle_id: str,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[Attestation]:
+        """Get all attestations belonging to a bundle.
+
+        Args:
+            bundle_id: Bundle ID
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            List of attestations in the bundle
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "get_bundle_attestations", self._str(bundle_id)
+        )
+
+    def is_bundle_valid(
+        self, bundle_id: str,
+        *, retry_attempts: Optional[int] = None,
+    ) -> bool:
+        """Check whether a bundle is valid (all members valid).
+
+        Args:
+            bundle_id: Bundle ID
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            True if the bundle is valid
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "is_bundle_valid", self._str(bundle_id)
+        )
+
+    def get_issuer_bundles(
+        self, issuer: str, offset: int = 0, limit: int = 50,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[Any]:
+        """Get bundles created by an issuer.
+
+        Args:
+            issuer: Issuer address
+            offset: Pagination offset
+            limit: Pagination limit
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            List of bundle records
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "get_issuer_bundles",
+            self._addr(issuer),
+            self._u32(offset),
+            self._u32(limit),
+        )
+
+    def get_subject_bundles(
+        self, subject: str, offset: int = 0, limit: int = 50,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[Any]:
+        """Get bundles for a subject.
+
+        Args:
+            subject: Subject address
+            offset: Pagination offset
+            limit: Pagination limit
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            List of bundle records
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "get_subject_bundles",
+            self._addr(subject),
+            self._u32(offset),
+            self._u32(limit),
+        )
+
+    # ─── Endorsement Reads ─────────────────────────────────────────────────────
+
+    def get_endorsement_count(
+        self, attestation_id: str,
+        *, retry_attempts: Optional[int] = None,
+    ) -> int:
+        """Get the number of endorsements for an attestation.
+
+        Args:
+            attestation_id: Attestation ID
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            Endorsement count
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "get_endorsement_count", self._str(attestation_id)
+        )
+
+    def list_endorsements_by_endorser(
+        self, endorser: str, start: int = 0, limit: int = 50,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[Endorsement]:
+        """List endorsements made by an endorser.
+
+        Args:
+            endorser: Endorser address
+            start: Pagination offset
+            limit: Pagination limit
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            List of Endorsement records
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "list_endorsements_by_endorser",
+            self._addr(endorser),
+            self._u32(start),
+            self._u32(limit),
+        )
+
+    # ─── Contract Status Reads ─────────────────────────────────────────────────
+
+    def is_paused(
+        self, *, retry_attempts: Optional[int] = None,
+    ) -> bool:
+        """Check whether the contract is paused.
+
+        Args:
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            True if the contract is paused
+        """
+        return self._simulate_with_retry(retry_attempts, "is_paused")
+
+    def health_check(
+        self, *, retry_attempts: Optional[int] = None,
+    ) -> HealthStatus:
+        """Get contract health status.
+
+        Args:
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            HealthStatus record
+        """
+        return self._simulate_with_retry(retry_attempts, "health_check")
+
+    def get_fee_config(
+        self, *, retry_attempts: Optional[int] = None,
+    ) -> FeeConfig:
+        """Get the contract fee configuration.
+
+        Args:
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            FeeConfig record
+        """
+        return self._simulate_with_retry(retry_attempts, "get_fee_config")
+
+    def get_admin(
+        self, *, retry_attempts: Optional[int] = None,
+    ) -> str:
+        """Get the contract admin address.
+
+        Args:
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            Admin address
+        """
+        return self._simulate_with_retry(retry_attempts, "get_admin")
+
+    # ─── Attestation Request Reads ─────────────────────────────────────────────
+
+    def get_attestation_request(
+        self, request_id: str,
+        *, retry_attempts: Optional[int] = None,
+    ) -> AttestationRequest:
+        """Get an attestation request by ID.
+
+        Args:
+            request_id: Request ID
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            AttestationRequest record
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "get_attestation_request", self._str(request_id)
+        )
+
+    def get_pending_requests(
+        self, issuer: str, offset: int = 0, limit: int = 50,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[AttestationRequest]:
+        """Get pending attestation requests for an issuer.
+
+        Args:
+            issuer: Issuer address
+            offset: Pagination offset
+            limit: Pagination limit
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            List of pending AttestationRequest records
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "get_pending_requests",
+            self._addr(issuer),
+            self._u32(offset),
+            self._u32(limit),
+        )
+
+    def get_requests_by_subject(
+        self, subject: str, offset: int = 0, limit: int = 50,
+        *, retry_attempts: Optional[int] = None,
+    ) -> List[AttestationRequest]:
+        """Get attestation requests made by a subject.
+
+        Args:
+            subject: Subject address
+            offset: Pagination offset
+            limit: Pagination limit
+            retry_attempts: Override default retry count for this call.
+
+        Returns:
+            List of AttestationRequest records
+        """
+        return self._simulate_with_retry(
+            retry_attempts,
+            "get_requests_by_subject",
+            self._addr(subject),
+            self._u32(offset),
+            self._u32(limit),
         )
 
     # ─── Write Operations ──────────────────────────────────────────────────────
@@ -574,6 +943,25 @@ class TrustLinkClient:
             self._addr(issuer),
         )
 
+    def remove_bridge(self, admin_secret: str, bridge: str) -> None:
+        """Remove a registered bridge contract (admin only).
+
+        Once removed, the bridge can no longer mint ``Bridged`` attestations;
+        any subsequent ``bridge_attestation`` call from it fails with
+        ``Unauthorized``.
+
+        Args:
+            admin_secret: Admin secret key
+            bridge: Bridge contract address to remove
+        """
+        admin_addr = Keypair.from_secret(admin_secret).public_key
+        self._invoke(
+            admin_secret,
+            "remove_bridge",
+            self._addr(admin_addr),
+            self._addr(bridge),
+        )
+
     def propose_attestation(
         self,
         issuer_secret: str,
@@ -620,6 +1008,26 @@ class TrustLinkClient:
             self._str(proposal_id),
         )
 
+    def cancel_multisig_proposal(
+        self, proposer_secret: str, proposal_id: str,
+    ) -> Any:
+        """Cancel an open multi-sig proposal.
+
+        Args:
+            proposer_secret: Proposer secret key
+            proposal_id: Proposal ID to cancel
+
+        Returns:
+            Transaction submission response
+        """
+        proposer_addr = Keypair.from_secret(proposer_secret).public_key
+        return self._invoke(
+            proposer_secret,
+            "cancel_multisig_proposal",
+            self._addr(proposer_addr),
+            self._str(proposal_id),
+        )
+
     def add_to_whitelist(self, issuer_secret: str, subject: str) -> None:
         """Add subject to issuer's whitelist.
 
@@ -651,6 +1059,149 @@ class TrustLinkClient:
                 type=xdr.SCValType.SC_VAL_TYPE_BOOL,
                 b=enabled,
             ),
+        )
+
+    def create_attestation_bundle(
+        self,
+        issuer_secret: str,
+        subject: str,
+        claim_types: List[str],
+        expiration: Optional[int] = None,
+        metadata: Optional[str] = None,
+    ) -> str:
+        """Create an attestation bundle.
+
+        Args:
+            issuer_secret: Issuer secret key
+            subject: Subject address
+            claim_types: List of claim type identifiers
+            expiration: Optional expiration timestamp
+            metadata: Optional metadata
+
+        Returns:
+            Bundle ID
+        """
+        issuer_addr = Keypair.from_secret(issuer_secret).public_key
+        return self._invoke(
+            issuer_secret,
+            "create_attestation_bundle",
+            self._addr(issuer_addr),
+            self._addr(subject),
+            self._vec_str(claim_types),
+            self._opt_u64(expiration),
+            self._opt_str(metadata),
+        )
+
+    def endorse_attestation(
+        self, endorser_secret: str, attestation_id: str,
+    ) -> None:
+        """Endorse an attestation.
+
+        Args:
+            endorser_secret: Endorser secret key
+            attestation_id: Attestation ID to endorse
+        """
+        endorser_addr = Keypair.from_secret(endorser_secret).public_key
+        self._invoke(
+            endorser_secret,
+            "endorse_attestation",
+            self._addr(endorser_addr),
+            self._str(attestation_id),
+        )
+
+    def request_attestation(
+        self,
+        subject_secret: str,
+        issuer: str,
+        claim_type: str,
+        expires_at: int,
+    ) -> str:
+        """Request an attestation from an issuer.
+
+        Args:
+            subject_secret: Subject secret key
+            issuer: Issuer address
+            claim_type: Claim type identifier
+            expires_at: Expiration timestamp for the request
+
+        Returns:
+            Request ID
+        """
+        subject_addr = Keypair.from_secret(subject_secret).public_key
+        return self._invoke(
+            subject_secret,
+            "request_attestation",
+            self._addr(subject_addr),
+            self._addr(issuer),
+            self._str(claim_type),
+            self._u64(expires_at),
+        )
+
+    def fulfill_request(
+        self,
+        issuer_secret: str,
+        request_id: str,
+        claim_type: str,
+        expiration: Optional[int] = None,
+        metadata: Optional[str] = None,
+    ) -> None:
+        """Fulfill a pending attestation request.
+
+        Args:
+            issuer_secret: Issuer secret key
+            request_id: Request ID
+            claim_type: Claim type identifier
+            expiration: Optional expiration timestamp
+            metadata: Optional metadata
+        """
+        issuer_addr = Keypair.from_secret(issuer_secret).public_key
+        self._invoke(
+            issuer_secret,
+            "fulfill_request",
+            self._addr(issuer_addr),
+            self._str(request_id),
+            self._str(claim_type),
+            self._opt_u64(expiration),
+            self._opt_str(metadata),
+        )
+
+    def reject_request(
+        self,
+        issuer_secret: str,
+        request_id: str,
+        reason: str,
+    ) -> None:
+        """Reject a pending attestation request.
+
+        Args:
+            issuer_secret: Issuer secret key
+            request_id: Request ID
+            reason: Rejection reason
+        """
+        issuer_addr = Keypair.from_secret(issuer_secret).public_key
+        self._invoke(
+            issuer_secret,
+            "reject_request",
+            self._addr(issuer_addr),
+            self._str(request_id),
+            self._str(reason),
+        )
+
+    def cancel_request(
+        self, subject_secret: str, request_id: str,
+    ) -> None:
+        """Cancel a pending attestation request.
+
+        Args:
+            subject_secret: Subject secret key
+            request_id: Request ID
+        """
+        subject_addr = Keypair.from_secret(subject_secret).public_key
+        self._invoke(
+            subject_secret,
+            "cancel_request",
+            self._addr(subject_addr),
+            self._str(request_id),
         )
 
     # ─── Internal Helpers ──────────────────────────────────────────────────────
@@ -760,6 +1311,54 @@ class TrustLinkClient:
             raise TrustLinkError(f"Transaction failed: {response}")
 
         return response
+
+    # ─── Decoding Helpers ──────────────────────────────────────────────────────
+
+    @staticmethod
+    def _decode_u64(val: Any) -> int:
+        """Decode an SCVal u64 into a Python int."""
+        if isinstance(val, int):
+            return val
+        u64 = getattr(val, "u64", None)
+        if u64 is not None:
+            return int(u64)
+        raise TrustLinkError(f"Expected u64 SCVal, got {val!r}")
+
+    @staticmethod
+    def _decode_bool_vec(val: Any) -> List[bool]:
+        """Decode an SCVal Vec<Bool> into a list of Python bools."""
+        if isinstance(val, list):
+            return [bool(v) for v in val]
+        vec = getattr(val, "vec", None)
+        if vec is None:
+            raise TrustLinkError(f"Expected Vec<Bool> SCVal, got {val!r}")
+        out: List[bool] = []
+        for item in vec:
+            b = getattr(item, "b", None)
+            if b is None:
+                raise TrustLinkError(f"Expected Bool SCVal element, got {item!r}")
+            out.append(bool(b))
+        return out
+
+    @staticmethod
+    def _decode_proposal_vec(val: Any) -> List[MultiSigProposal]:
+        """Decode an SCVal Vec<MultiSigProposal> into Python objects."""
+        if isinstance(val, list):
+            return list(val)
+        vec = getattr(val, "vec", None)
+        if vec is None:
+            raise TrustLinkError(f"Expected Vec<MultiSigProposal> SCVal, got {val!r}")
+        out: List[MultiSigProposal] = []
+        for item in vec:
+            if isinstance(item, MultiSigProposal):
+                out.append(item)
+                continue
+            decoder = getattr(MultiSigProposal, "from_scval", None)
+            if callable(decoder):
+                out.append(decoder(item))
+            else:
+                out.append(item)
+        return out
 
     # ─── SCVal Helpers (delegate to _base) ────────────────────────────────────
 

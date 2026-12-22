@@ -14,12 +14,14 @@
     "node": ">=20"
   },
   "license": "MIT",
+  "engines": {
+    "node": ">=20 <21"
+  },
   "peerDependencies": {
     "react": ">=18.0.0"
   },
   "devDependencies": {
     "@testing-library/react": "^16.0.0",
-    "@testing-library/react-hooks": "^8.0.1",
     "@types/react": "^18.3.3",
     "jsdom": "^25.0.0",
     "react": "^18.3.1",

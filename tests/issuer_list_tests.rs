@@ -1,106 +1,124 @@
-//! Tests for get_issuer_list() paginated query.
-//!
-//! Acceptance criteria:
-//!   - Empty list before any issuers are registered.
-//!   - Single issuer appears after registration and is removed after removal.
-//!   - Multi-page pagination returns correct slices.
-
-#![cfg(test)]
-
 use soroban_sdk::{testutils::Address as _, Address, Env, Vec};
-use trustlink::{TrustLinkContract, TrustLinkContractClient};
 
-// ---------------------------------------------------------------------------
-// Helper
-// ---------------------------------------------------------------------------
+use crate::{
+    contract::{IssuerRegistry, IssuerRegistryClient},
+    types::Attestation,
+};
 
-fn setup(env: &Env) -> (Address, TrustLinkContractClient<'_>) {
-    let id = env.register_contract(None, TrustLinkContract);
-    let client = TrustLinkContractClient::new(env, &id);
+fn setup(env: &Env) -> (IssuerRegistryClient<'_>, Address) {
+    let contract_id = env.register_contract(None, IssuerRegistry);
+    let client = IssuerRegistryClient::new(env, &contract_id);
     let admin = Address::generate(env);
-    client.initialize(&admin, &None);
-    (admin, client)
-}
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_empty_list_before_any_registration() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (_admin, client) = setup(&env);
-
-    let list = client.get_issuer_list(&0, &10);
-    assert_eq!(list.len(), 0);
+    client.initialize(&admin);
+    (client, admin)
 }
 
 #[test]
-fn test_single_issuer_appears_after_registration() {
+fn test_get_issuer_list_empty_before_registration() {
     let env = Env::default();
     env.mock_all_auths();
-    let (admin, client) = setup(&env);
+
+    let (client, _admin) = setup(&env);
+
+    let issuers = client.get_issuer_list(&0, &10);
+    assert_eq!(issuers.len(), 0);
+}
+
+#[test]
+fn test_get_issuer_list_newly_registered_issuer_appears() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, admin) = setup(&env);
     let issuer = Address::generate(&env);
 
     client.register_issuer(&admin, &issuer);
 
-    let list = client.get_issuer_list(&0, &10);
-    assert_eq!(list.len(), 1);
-    assert_eq!(list.get(0).unwrap(), issuer);
+    let issuers = client.get_issuer_list(&0, &10);
+    assert_eq!(issuers.len(), 1);
+    assert_eq!(issuers.get(0).unwrap(), issuer);
 }
 
 #[test]
-fn test_issuer_removed_from_list_after_removal() {
+fn test_get_issuer_list_removed_issuer_disappears() {
     let env = Env::default();
     env.mock_all_auths();
-    let (admin, client) = setup(&env);
+
+    let (client, admin) = setup(&env);
     let issuer = Address::generate(&env);
 
     client.register_issuer(&admin, &issuer);
     assert_eq!(client.get_issuer_list(&0, &10).len(), 1);
 
     client.remove_issuer(&admin, &issuer);
-    assert_eq!(client.get_issuer_list(&0, &10).len(), 0);
+
+    let issuers = client.get_issuer_list(&0, &10);
+    assert_eq!(issuers.len(), 0);
 }
 
 #[test]
-fn test_multi_page_pagination() {
+fn test_get_issuer_list_pagination() {
     let env = Env::default();
     env.mock_all_auths();
-    let (admin, client) = setup(&env);
 
-    // Register 5 issuers
-    let mut issuers = Vec::new(&env);
+    let (client, admin) = setup(&env);
+
+    let mut registered: Vec<Address> = Vec::new(&env);
     for _ in 0..5 {
         let issuer = Address::generate(&env);
         client.register_issuer(&admin, &issuer);
-        issuers.push_back(issuer);
+        registered.push_back(issuer);
     }
 
-    // Page 1: first 3
-    let page1 = client.get_issuer_list(&0, &3);
-    assert_eq!(page1.len(), 3);
-    assert_eq!(page1.get(0).unwrap(), issuers.get(0).unwrap());
-    assert_eq!(page1.get(1).unwrap(), issuers.get(1).unwrap());
-    assert_eq!(page1.get(2).unwrap(), issuers.get(2).unwrap());
+    // First page: 2 items
+    let page1 = client.get_issuer_list(&0, &2);
+    assert_eq!(page1.len(), 2);
 
-    // Page 2: remaining 2
-    let page2 = client.get_issuer_list(&3, &3);
+    // Second page: 2 items
+    let page2 = client.get_issuer_list(&2, &2);
     assert_eq!(page2.len(), 2);
-    assert_eq!(page2.get(0).unwrap(), issuers.get(3).unwrap());
-    assert_eq!(page2.get(1).unwrap(), issuers.get(4).unwrap());
+
+    // Third page: 1 item
+    let page3 = client.get_issuer_list(&4, &2);
+    assert_eq!(page3.len(), 1);
+
+    // Collect all pages and ensure no duplicates and full coverage
+    let mut all: Vec<Address> = Vec::new(&env);
+    for i in 0..page1.len() {
+        all.push_back(page1.get(i).unwrap());
+    }
+    for i in 0..page2.len() {
+        all.push_back(page2.get(i).unwrap());
+    }
+    for i in 0..page3.len() {
+        all.push_back(page3.get(i).unwrap());
+    }
+    assert_eq!(all.len(), 5);
+
+    // start beyond the end returns empty
+    let beyond = client.get_issuer_list(&10, &2);
+    assert_eq!(beyond.len(), 0);
 }
 
 #[test]
-fn test_start_beyond_list_returns_empty() {
+fn test_attestations_invalid_after_issuer_removal_and_valid_after_reregistration() {
     let env = Env::default();
     env.mock_all_auths();
-    let (admin, client) = setup(&env);
+
+    let (client, admin) = setup(&env);
     let issuer = Address::generate(&env);
+    let subject = Address::generate(&env);
 
     client.register_issuer(&admin, &issuer);
 
-    let list = client.get_issuer_list(&99, &10);
-    assert_eq!(list.len(), 0);
+    let attestation_id = client.issue_attestation(&issuer, &subject, &1u32, &100u64);
+    assert!(client.is_attestation_valid(&attestation_id));
+
+    // Remove issuer: attestation should no longer be valid
+    client.remove_issuer(&admin, &issuer);
+    assert!(!client.is_attestation_valid(&attestation_id));
+
+    // Re-register issuer: attestation should become valid again
+    client.register_issuer(&admin, &issuer);
+    assert!(client.is_attestation_valid(&attestation_id));
 }

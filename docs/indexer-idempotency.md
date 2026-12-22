@@ -1,111 +1,112 @@
-# Indexer Idempotency and Event Resilience
+# Indexer replay, checkpoints, and idempotency
 
-## Overview
+The RPC/indexer boundary can deliver an event more than once after retries,
+restarts, or a backfill. The current implementation has idempotent **parts**; it
+does not provide exactly-once processing or a universal event-ID deduplication
+gate. This guide describes [`indexer/src/indexer.ts`](../indexer/src/indexer.ts),
+[`ms-sign.ts`](../indexer/src/ms-sign.ts), and the
+[Prisma schema](../indexer/prisma/schema.prisma) as they exist today.
 
-The TrustLink indexer processes events from the Stellar blockchain to maintain an off-chain read model in PostgreSQL. Due to RPC reconnections, network delays, and backfill overlaps, events can arrive:
+## Keys: event identity versus entity identity
 
-1. **Out of order** — events from a later ledger arrive before earlier ledgers
-2. **Duplicated** — the same event is processed twice (RPC reconnection backfill)
-3. **Both** — combined chaos scenario during network instability
+RPC events carry an `id` (and paging information). The fallback processing
+partition uses `misc:${ledger}:${event.id}`, falling back to a random component
+when no ID is present. That key groups work **in memory**; it is not a stored
+deduplication record. There is no unique processed-event-ID table in the current
+schema.
 
-This document describes the idempotency guarantees and how the indexer ensures database consistency despite these conditions.
+Most handlers instead derive database keys from event **payloads**:
 
-## Event Idempotency Guarantees
+| Event/entity | Database key and write behavior |
+| --- | --- |
+| `created`, `imported`, `bridged` | `data[0]` is the contract's deterministic attestation ID; `attestation.upsert({where: {id}})` creates one entity row and updates selected fields on replay |
+| Issuer lifecycle | Issuer address, usually from `topic[1]`; issuer records are upserted by `address` |
+| `ms_prop` | Proposal ID from `data[0]`; upsert preserves an existing proposal with `update: {}` |
+| `ms_sign` | Proposal ID selects the existing row; the handler sets the event's signature count and appends a signer only if not already present |
+| Attestation requests | Request ID selects the row; request creation uses an upsert and terminal transitions use `updateMany` with a `PENDING` condition |
+| Whitelist entries | Compound `issuer_subject` key; repeated additions target the same pair |
+| `revoked` | Attestation ID selects the row; `isRevoked` is set to `true`, rather than toggled |
 
-### Attestation Events (`created`, `imported`, `bridged`)
+An upsert prevents duplicate **entity rows**, not duplicate side effects. Creation
+and revocation handlers can append additional `AuditEntry` rows, increment
+Prometheus counters again, and send webhook/subscription notifications again.
+`RawEvent` and dead-letter IDs are generated IDs, not unique RPC event IDs. There
+is also no transaction combining all handler side effects with the checkpoint.
 
-**Idempotent pattern:** `upsert`
+Do not use replayed metrics as a count of unique events. Webhook consumers should
+make their own business operations idempotent, and distinguish a state update
+from a newly observed notification.
 
-```typescript
-const attestation = await db.attestation.upsert({
-  where: { id },
-  update: { subject, ...extra },
-  create: { /* attestation */ },
-});
-```
+## Ordering and checkpoints
 
-**Behavior:**
-- If attestation ID already exists → update only fields (no-op if unchanged)
-- If attestation ID is new → create new record
-- Processing the same event twice produces identical state
+`processRange` requests events with `PAGE_LIMIT = 200` and follows paging cursors.
+It groups dependent attestation events by attestation ID, multisig events by
+proposal ID, and issuer events by issuer address. Each partition is processed
+sequentially while different partitions may run concurrently (configured with
+`EVENT_CONCURRENCY`, default 8).
 
-### Revocation Events (`revoked`)
+The persistent checkpoint is a singleton row, `Checkpoint(id = 1, ledger)`,
+containing the last consumed **ledger number**. It does not persist a paging
+token, despite a cursor-related comment in the processing loop. On startup,
+`START_LEDGER` overrides this checkpoint; otherwise processing resumes from
+`checkpoint.ledger + 1`, with the genesis fallback used when no row exists.
 
-**Idempotent pattern:** `updateMany` with conditional WHERE clause
+The checkpoint is written after partition tasks finish. A crash after a handler
+write but before the checkpoint can replay that work. A handler error is routed
+to the dead-letter path and processing continues, so checkpoint advancement alone
+does not prove every event succeeded.
 
-```typescript
-await db.attestation.updateMany({
-  where: { id: attestationId, isRevoked: false },
-  data: { isRevoked: true },
-});
-```
+There are important replay limits: the paging loop currently stops when the last
+page reaches the target ledger even if the page is full. Do not assume it drains
+all events from a heavily populated final ledger. Older creation/renewal events
+can also overwrite some newer entity fields when replayed into a live database.
+For example, replaying `ms_sign` is signer-deduplicated but can set an older
+signature count. Entity-key upserts are not an ordering or freshness check.
 
-**Behavior:**
-- Only updates records that are NOT already revoked
-- Second duplicate revoke finds `isRevoked: true`, so no update occurs
-- Processing the same revoke event multiple times results in exactly 1 state change
+## Dead-letter handling
 
-### Multi-Sig Proposals
+`routeToDeadLetter` attempts to create an `EventDeadLetter` row in
+`event_dead_letters` with the ledger, contract, topics, decoded data, error/stack,
+attempt count, and `PENDING` status. The schema also defines `RETRYING` and
+`RESOLVED` for a retry lifecycle. A second failure can create another row for the
+same RPC event; the schema does not enforce event-ID uniqueness.
 
-All multi-sig handlers use idempotent patterns:
-- `ms_prop`: `upsert` with no-op on duplicate
-- `ms_sign`: Deduplicates signers before updating
-- `ms_actv`: `updateMany` with `finalized: false` guard
+Inspect and fix the underlying handler/data failure before retrying. The writer
+can itself fail (for example, while serializing a value containing `bigint`);
+that failure is logged and swallowed. Monitor both processing and dead-letter
+write errors, rather than assuming the table captures every failed event.
 
-### Attestation Requests
+The schema comments describe a reprocessing endpoint, but the current REST
+implementation does not expose a general event-dead-letter retry route. Changing
+a status in the database alone does not execute a retry. Preserve the original
+event identity and ordering when implementing or operating a replay tool.
 
-All handlers use status guards:
-- `att_req`: `upsert` creates or no-op
-- `req_ful`: `updateMany` transitions only from `PENDING`
-- `req_rej`: `updateMany` transitions only from `PENDING`
+## Backfilling an already indexed range safely
 
-### Endorsements
+1. Identify the deployment, contract ID, start/end ledgers, and RPC history
+   availability. Take a database backup and record the checkpoint and unresolved
+   dead letters before changing anything.
+2. Prefer a separate database/indexer instance for historical reconstruction.
+   Do not run a second writer against the production database with an older
+   `START_LEDGER` and assume the upserts preserve current state.
+3. Configure the isolated instance's `START_LEDGER` for the desired start.
+   Startup backfill runs to the observed tip, then live polling starts; there is
+   no built-in finite end-ledger/backfill-only switch. An operationally bounded
+   replay therefore needs supervision or a dedicated range tool.
+4. Isolate external effects too: prevent replay from sending production webhooks
+   or subscription notifications. There is no general `DRY_RUN` environment
+   switch in this path. Use isolated webhook configuration and infrastructure,
+   rather than inventing an unsupported flag.
+5. Inspect coverage at page/ledger boundaries, dead letters, entity counts, and
+   sampled state against the contract. The scheduled
+   [reconciliation implementation](../indexer/src/reconciliation.ts) detects
+   drift; it does not automatically repair rows or prove full event coverage.
+6. Plan and review any data replacement/merge before touching production. Keep
+   the original backup and checkpoint for rollback. If an in-place replay is
+   unavoidable, stop the existing writer first and account for duplicate audits,
+   metrics, and notifications explicitly.
 
-Uses composite unique key:
-
-```typescript
-await db.endorsement.upsert({
-  where: { attestationId_endorser: { attestationId, endorser } },
-  update: {},
-  create: { /* endorsement */ },
-});
-```
-
-## Out-of-Order Event Handling
-
-### Limitation: Revoke-Before-Create
-
-If a revoke event arrives before the corresponding create event:
-- The revoke is a no-op (record doesn't exist to update)
-- The create then makes the attestation appear active
-- Result: Temporary inconsistency until reindex
-
-**Mitigation:** Periodic reindex reconciles state with on-chain contract.
-
-## Known Limitations
-
-### Metric Counter Inflation
-
-- `attestationsTotal` increments on every upsert (including no-op duplicates)
-- Source of truth is on-chain `GlobalStats`, not indexer metrics
-
-### Subscription Duplicate Notifications
-
-If a duplicate event is processed, GraphQL subscribers may receive duplicate notifications. Subscribers must deduplicate client-side.
-
-## Recommendations
-
-1. **Run periodic reindex:** Cron job every 1-6 hours
-2. **Monitor event lag:** Track time between ledger close and indexer processing
-3. **Deduplicate in subscriptions:** Use event ID or attestation ID
-4. **Watch for inconsistency:** Monitor attestations that should be revoked but appear active
-
-## Testing
-
-Run the chaos test suite:
-
-```bash
-npm run -w indexer test -- indexer-chaos.test.ts
-```
-
----
+See [monitoring.md](monitoring.md) for observing the running indexer. Stronger
+exactly-once guarantees would require persistent event IDs, atomic state/event
+writes, and coordinated external delivery; the current code must not be
+documented as already providing them.

@@ -1,196 +1,108 @@
-# Stellar & Soroban Concepts for New Developers
+# Stellar and Soroban concepts used by TrustLink
 
-If you're coming from EVM or general backend development, a few Stellar/Soroban concepts work differently than you might expect. This document explains the ones that come up most often when working with TrustLink.
+TrustLink is a Rust smart contract compiled to WebAssembly and deployed on
+Stellar's Soroban platform. The contract is the authority for attestations; the
+indexer and SDKs provide convenient ways to read and invoke it.
 
-Official docs: https://developers.stellar.org/docs/build/smart-contracts/overview
+## Accounts and addresses
 
----
+An account address starts with `G` and identifies a Stellar account controlled by
+its configured signers. A contract address starts with `C` and identifies a
+deployed contract, not an account keypair. Both are represented by the SDK's
+`Address` type. A contract address has no corresponding secret key: its contract
+logic controls authorization. Secret signing keys must stay outside source code,
+logs, browser bundles, and on-chain metadata.
 
-## 1. Ledger Timestamps vs Wall Clock Time
+TrustLink uses addresses for subjects, issuers, administrators, and bridge
+contracts. A valid address alone grants no TrustLink role. For example, an issuer
+must also be registered before creating attestations. Configure the intended
+network and contract ID together; the same-looking address is not proof that you
+are connected to the right deployment.
 
-In Soroban, time comes from the **ledger**, not a system clock.
+## Authorization: `require_auth`
 
-```rust
-let now: u64 = env.ledger().timestamp();
-```
+Passing an issuer address as an argument does not prove that the caller controls
+it. Calls such as `issuer.require_auth()` require authorization for that address
+and invocation. Account authorization is checked against signatures; contract
+authorization follows the authorizing contract's rules. Signing the transaction
+as its fee payer is not a substitute for every authorization required by its
+invocations.
 
-This returns the Unix timestamp of the most recently closed ledger. A few things to keep in mind:
+In [`src/attestation.rs`](../src/attestation.rs), `revoke_attestation` first
+requires issuer authorization and then checks that the stored attestation belongs
+to that issuer. Authentication and the ownership/role checks are separate. Never
+remove either check merely because an SDK supplied the address.
 
-- Ledgers close roughly every **5–6 seconds** on Stellar mainnet
-- The timestamp is set by validator consensus — it is not the exact moment your transaction was submitted
-- There is no `block.timestamp` drift concern like on Ethereum, but the granularity is still ledger-level, not millisecond-level
-- You cannot get the current wall clock time from inside a contract — `env.ledger().timestamp()` is the only time source available
+## Ledger timestamps and sequence numbers
 
-TrustLink uses ledger timestamps for attestation creation time, expiration checks, and `valid_from` enforcement. When writing tests, you control time by advancing the ledger:
+`env.ledger().timestamp()` is the ledger close time in Unix seconds.
+`env.ledger().sequence()` is the ledger number. They are different units:
 
-```rust
-env.ledger().set_timestamp(current + 1000);
-```
+- Attestation `timestamp`, `expiration`, and `valid_from` values use seconds.
+- RPC event ranges, indexer checkpoints, and storage TTL use ledger numbers or
+  counts of ledgers.
 
-Official reference: https://developers.stellar.org/docs/build/smart-contracts/getting-started/storing-data
+TrustLink validates a new expiration against ledger time, not a client computer's
+clock. Do not add a number of seconds to a ledger sequence. Ledger close intervals
+are not a guarantee of wall-clock duration; storage lifetime and attestation
+validity must be managed separately.
 
----
+## Storage and time to live
 
-## 2. Persistent vs Instance vs Temporary Storage
+Soroban storage is scoped to a contract. Its three durability types are:
 
-Soroban has three storage types, each with different lifetime and cost characteristics. Choosing the wrong one is a common mistake.
+| Type | Lifetime | Typical use |
+| --- | --- | --- |
+| Persistent | Individual keys have TTL; expired entries can be archived and restored | Attestations and indexes |
+| Instance | Stored with the contract instance and shares its TTL | Small shared configuration |
+| Temporary | Permanently deleted after TTL expiry | Short-lived state that may safely disappear |
 
-| Type | Lifetime | Use for |
-|------|----------|---------|
-| `Persistent` | Survives indefinitely (with TTL bumps) | Long-lived data: attestations, issuer registry |
-| `Instance` | Tied to the contract instance's TTL | Contract-level config: admin address, version |
-| `Temporary` | Automatically deleted after TTL expires | Short-lived data: nonces, session state |
+TrustLink's [`src/storage.rs`](../src/storage.rs) uses persistent storage for
+issuer and attestation records and instance storage for configuration. Read the
+actual helper before adding a key; do not move growing per-user collections into
+instance storage. [`docs/storage-layout.md`](storage-layout.md) describes the
+project's layout.
 
-### How TTL works
+`extend_ttl` refreshes storage lifetime in ledgers within network limits. Creating
+or renewing an attestation also calls TrustLink's expiry-aware TTL helper, but
+that does not make entries immortal. Operators must maintain relevant entries
+and handle restoration when needed. A live storage entry can contain an expired
+attestation; a validity timestamp does not itself extend the storage entry.
 
-Every storage entry has a **Time To Live (TTL)** measured in ledgers. When the TTL reaches zero, the entry is archived (persistent/instance) or deleted (temporary). You extend TTL by calling `bump`:
+## Events and the indexer
 
-```rust
-// Extend a persistent entry's TTL
-env.storage().persistent().extend_ttl(&key, min_ledgers, max_ledgers);
+The contract emits topics and data for successful operations. See
+[`src/events.rs`](../src/events.rs) and the
+[monitoring guide](monitoring.md). Consumers decode Soroban XDR values; a topic
+symbol and a string are distinct types even if their displayed text matches.
 
-// Extend the contract instance TTL
-env.storage().instance().extend_ttl(min_ledgers, max_ledgers);
-```
+Events are notifications, not a replacement for contract state. The indexer can
+lag, retry, or replay a range. Verify important authorization or validity decisions
+against contract queries rather than treating an indexer response as a signature
+or assuming delivery happens exactly once.
 
-TrustLink bumps TTL on every read and write to ensure attestation data stays live. If you fork TrustLink and add new storage keys, make sure to bump their TTL appropriately — otherwise entries will silently disappear after enough ledgers pass.
+## Simulation, submission, and confirmation
 
-Official reference: https://developers.stellar.org/docs/build/smart-contracts/storage/state-archival
+Simulation executes an invocation against a view of ledger state without
+committing it. It estimates resources and reports results and authorization
+requirements. Read queries can obtain their result this way. A successful
+simulation of a write does **not** mean the write happened.
 
----
+For a mutation, the client builds the invocation, simulates and prepares the
+transaction, gathers the required authorizations/signatures, submits it, and
+checks its final result. Submission acceptance is not execution success. State,
+fees, or account sequence numbers can change between simulation and execution;
+surface the final error and re-prepare a failed transaction when appropriate.
 
-## 3. `require_auth` and How Stellar Auth Works
+## Fees
 
-Soroban's authorization model is explicit and pull-based — a contract asks an address to authorize an action rather than checking `msg.sender`.
+Stellar transactions pay network fees in XLM. Smart contract execution also has
+resource costs, including computation, ledger access, and storage rent. Larger
+batches or longer TTL extensions can cost more. Use simulation to estimate the
+current transaction's requirements instead of hard-coding a universal fee or
+assuming a read simulation pays for a later write. Any TrustLink-configured
+application fee is separate from network fees.
 
-```rust
-pub fn create_attestation(env: Env, issuer: Address, ...) {
-    issuer.require_auth(); // issuer must have signed this invocation
-    // ...
-}
-```
-
-### What `require_auth` does
-
-- It checks that the `issuer` address has authorized this specific contract invocation
-- For a regular account (G... address), this means the account's keypair signed the transaction
-- For a contract address, it means the calling contract explicitly authorized the sub-call
-
-### Why this matters for TrustLink
-
-TrustLink passes the issuer as an explicit argument and calls `require_auth()` on it. This means:
-
-- The issuer's keypair must sign the transaction — you can't spoof the issuer by just passing their address
-- In cross-contract calls, the calling contract must invoke `issuer.require_auth_for_args(...)` to propagate authorization down the call stack
-
-### Auth in tests
-
-In tests, you authorize an address with:
-
-```rust
-issuer.mock_auths(&[MockAuth {
-    address: &issuer,
-    invoke: &MockAuthInvoke {
-        contract: &contract_id,
-        fn_name: "create_attestation",
-        args: (...).into_val(&env),
-        sub_invokes: &[],
-    },
-}]);
-```
-
-Or use `mock_all_auths()` to skip auth checks entirely during unit testing.
-
-Official reference: https://developers.stellar.org/docs/build/smart-contracts/authorization
-
----
-
-## 4. WASM Contract Deployment Model
-
-Soroban contracts are compiled to **WebAssembly (WASM)** and deployed in two steps.
-
-### Step 1 — Upload the WASM blob
-
-```bash
-soroban contract upload \
-  --wasm target/wasm32-unknown-unknown/release/trustlink.wasm \
-  --network testnet \
-  --source YOUR_SECRET_KEY
-```
-
-This stores the bytecode on-chain and returns a **WASM hash**. The same bytecode uploaded once can be reused by many contract instances.
-
-### Step 2 — Deploy a contract instance
-
-```bash
-soroban contract deploy \
-  --wasm-hash <WASM_HASH> \
-  --network testnet \
-  --source YOUR_SECRET_KEY
-```
-
-This creates a contract instance with its own storage and returns a **Contract ID** (a C... address). The `deploy` command can also accept `--wasm` directly and handles the upload implicitly.
-
-### Why this matters
-
-- The WASM hash is separate from the contract ID — upgrading a contract means uploading new WASM and calling an upgrade function, not redeploying
-- Contract IDs are deterministic when using `soroban contract deploy` with a specific salt
-- Cross-contract calls use the Contract ID, not the WASM hash
-
-### Cross-contract imports in Rust
-
-When integrating TrustLink into another contract, you import its interface at compile time:
-
-```rust
-mod trustlink {
-    soroban_sdk::contractimport!(
-        file = "../trustlink/target/wasm32-unknown-unknown/release/trustlink.wasm"
-    );
-}
-```
-
-This generates a typed `Client` struct. At runtime you pass the live Contract ID:
-
-```rust
-let client = trustlink::Client::new(&env, &trustlink_contract_id);
-client.has_valid_claim(&subject, &claim_type);
-```
-
-Official reference: https://developers.stellar.org/docs/build/smart-contracts/getting-started/deploy-increment-contract
-
----
-
-## 5. Events and Off-Chain Indexing
-
-Soroban contracts emit events that are recorded in the transaction metadata but are **not stored in contract storage**. They are consumed by off-chain indexers.
-
-```rust
-env.events().publish(
-    (symbol_short!("created"), subject.clone()),
-    (attestation_id.clone(), issuer.clone(), claim_type.clone(), timestamp),
-);
-```
-
-Key points:
-
-- Events are write-only from the contract's perspective — you cannot read past events from inside a contract
-- Events are identified by a **topics** vector and a **data** payload
-- Use the Stellar Horizon API or a custom indexer to subscribe to and query events off-chain
-- TrustLink emits events for every state change (attestation created, revoked, renewed, issuer registered/removed) — see the Events section in the [README](../README.md) for the full list
-
-Official reference: https://developers.stellar.org/docs/build/smart-contracts/events
-
----
-
-## Further Reading
-
-| Topic | Link |
-|-------|------|
-| Soroban overview | https://developers.stellar.org/docs/build/smart-contracts/overview |
-| Storage & state archival | https://developers.stellar.org/docs/build/smart-contracts/storage/state-archival |
-| Authorization | https://developers.stellar.org/docs/build/smart-contracts/authorization |
-| Contract deployment | https://developers.stellar.org/docs/build/smart-contracts/getting-started/deploy-increment-contract |
-| Events | https://developers.stellar.org/docs/build/smart-contracts/events |
-| Soroban SDK docs | https://docs.rs/soroban-sdk/latest/soroban_sdk/ |
-| TrustLink Integration Guide | ./integration-guide.md |
-| TrustLink Storage Layout | ./storage-layout.md |
+Continue with the [quickstart](quickstart.md), [integration guide](integration-guide.md),
+and [contribution guide](../CONTRIBUTING.md). For platform storage semantics, see
+the [Soroban SDK storage reference](https://docs.rs/soroban-sdk/latest/soroban_sdk/storage/index.html).
