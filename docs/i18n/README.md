@@ -5,7 +5,7 @@ Translations of TrustLink docs live under `docs/i18n/<lang>/`, where `<lang>` is
 Each translated file should:
 
 - Mirror the filename of the English source it translates (e.g. `docs/quickstart.md` → `docs/i18n/es/quickstart.md`).
-- Link back to the English original near the top (`*[Read this in English](../../quickstart.md)*`).
+- Link back to the English original near the top, like this: *[Read this in English](../quickstart.md)*. Translated files are one folder deeper than this README, so their link starts with `../../` instead of `../` (see [`es/quickstart.md`](es/quickstart.md)).
 - Be linked from the English original's "Translations" line.
 
 ## Available translations
