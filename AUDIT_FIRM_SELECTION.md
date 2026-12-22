@@ -404,17 +404,9 @@ The final audit report should include:
 
 ### 8.1 Badge Design
 
-Create an audit badge for README and website:
+Add an audit badge to the README and website only after the audit is complete and the report is approved.
 
-```markdown
-[![Security Audit](https://img.shields.io/badge/Security%20Audit-Passed-brightgreen)](./AUDIT_REPORT.md)
-```
-
-Or use custom badge:
-
-```markdown
-![Audited by [Firm Name]](./assets/audit-badge.png)
-```
+The audit report will be published as `AUDIT_REPORT.md` once the audit completes. A custom badge asset, such as `assets/audit-badge.png`, can be added at that time.
 
 ### 8.2 Badge Placement
 
@@ -425,7 +417,7 @@ Add to README.md top section:
 
 [![CI](https://github.com/afurious/TrustLink/actions/workflows/ci.yml/badge.svg)](https://github.com/afurious/TrustLink/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/afurious/TrustLink/branch/main/graph/badge.svg)](https://codecov.io/gh/afurious/TrustLink)
-[![Security Audit](https://img.shields.io/badge/Security%20Audit-Passed-brightgreen)](./AUDIT_REPORT.md)
+Audit report: `AUDIT_REPORT.md` (published once the audit completes)
 ```
 
 ### 8.3 Audit Report Link
@@ -435,12 +427,12 @@ Add to README.md Security section:
 ```markdown
 ## Security
 
-This contract has been audited by [Auditor Firm Name] on [Date].
+Audit status: Pending. Publish the audit details once the audit is complete.
 
-- **Audit Report:** [Link to full report](./AUDIT_REPORT.md)
+- **Audit Report:** `AUDIT_REPORT.md` (published once the audit completes)
 - **Auditor:** [Firm Name](https://firm-website.com)
 - **Completion Date:** [Date]
-- **Status:** ✅ All critical findings resolved
+- **Status:** Pending
 
 For security concerns, please email security@trustlink.dev
 ```

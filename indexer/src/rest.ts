@@ -329,33 +329,17 @@ export function buildRestServer(db: PrismaClient): FastifyInstance {
 
   fastify.get<{ Params: { address: string; claim_type: string } }>(
     "/subjects/:address/claims/:claim_type/valid",
-    { schema: validClaimSchema },
-    async (req, reply) => {
-      const { address } = req.params;
-      
-      // Validate address format
-      if (!isValidStellarAddress(address)) {
-        reply.code(400);
-        return { error: "Invalid address: must be a valid Ed25519 public key or contract" };
-      }
-
-      // Get ledger time from latest checkpoint for consistency with on-chain behavior
-      const checkpoint = await db.checkpoint.findUnique({ where: { id: 1 } });
-      // Use ledger sequence as the time source (falls back to 0 if no checkpoint)
-      const ledgerTime = checkpoint?.ledger ?? 0;
-
+    async (req) => {
+      const currentTime = BigInt(Math.floor(Date.now() / 1000));
       const attestation = await db.attestation.findFirst({
         where: {
           subject: address,
           claimType: req.params.claim_type,
           isRevoked: false,
-          // Filter out expired attestations: expiration IS NULL OR expiration > ledgerTime
           OR: [
             { expiration: null },
-            { expiration: { gt: ledgerTime } },
+            { expiration: { gt: currentTime } },
           ],
-          // TODO: Add validFrom field to schema and index on (subject, claimType, isRevoked, expiration)
-          // When validFrom is added, add: OR: [{ validFrom: null }, { validFrom: { lte: ledgerTime } }]
         },
       });
 

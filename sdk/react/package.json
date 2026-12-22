@@ -10,6 +10,9 @@
     "test": "vitest run",
     "test:watch": "vitest"
   },
+  "engines": {
+    "node": ">=20"
+  },
   "license": "MIT",
   "engines": {
     "node": ">=20 <21"

@@ -153,7 +153,7 @@ For each **Critical** or **High** finding:
 - [ ] Publish audit report on project website
 - [ ] Add audit badge to README.md
   ```markdown
-  [![Security Audit](https://img.shields.io/badge/Audit-Passed-green)](./AUDIT_REPORT.md)
+  Audit report: `AUDIT_REPORT.md` (published once the audit completes)
   ```
 - [ ] Create GitHub release with audit details
 - [ ] Update README with audit date and firm name
